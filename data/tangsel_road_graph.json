@@ -1,0 +1,42 @@
+{
+  "metadata": {
+    "region": "Tangerang Selatan (Skala Operasional Penuh)",
+    "total_vertices": 15,
+    "unit": "minutes",
+    "description": "Graf jalan raya berbobot positif dengan 1 Depot (N01), 10 lokasi pelanggan (N02-N11), dan 4 simpang transit (N12-N15)."
+  },
+  "nodes": {
+    "N01": "Depot Pusat Bintaro Sektor 7",
+    "N02": "Pondok Aren",
+    "N03": "Ciputat Timur",
+    "N04": "Pamulang Barat",
+    "N05": "BSD City Serpong",
+    "N06": "Alam Sutera",
+    "N07": "Cinere / Cirendeu",
+    "N08": "Graha Raya",
+    "N09": "Ciater",
+    "N10": "Muncul / Puspiptek",
+    "N11": "Jombang",
+    "N12": "Simpang Tol Pondok Ranji (Transit)",
+    "N13": "Simpang Gaplek (Transit)",
+    "N14": "Simpang Viktor (Transit)",
+    "N15": "Simpang Melati Mas (Transit)"
+  },
+  "adjacency_list": {
+    "N01": [["N02", 10], ["N08", 14], ["N12", 8]],
+    "N02": [["N01", 10], ["N08", 12], ["N11", 11], ["N12", 9]],
+    "N03": [["N07", 12], ["N11", 14], ["N12", 13], ["N13", 10]],
+    "N04": [["N07", 15], ["N09", 12], ["N13", 9], ["N14", 11]],
+    "N05": [["N06", 14], ["N09", 10], ["N14", 12], ["N15", 8]],
+    "N06": [["N05", 14], ["N08", 11], ["N15", 7]],
+    "N07": [["N03", 12], ["N04", 15], ["N13", 14]],
+    "N08": [["N01", 14], ["N02", 12], ["N06", 11], ["N15", 10]],
+    "N09": [["N04", 12], ["N05", 10], ["N11", 13], ["N14", 8]],
+    "N10": [["N04", 18], ["N14", 10]],
+    "N11": [["N02", 11], ["N03", 14], ["N09", 13], ["N12", 10]],
+    "N12": [["N01", 8], ["N02", 9], ["N03", 13], ["N11", 10]],
+    "N13": [["N03", 10], ["N04", 9], ["N07", 14], ["N14", 13]],
+    "N14": [["N04", 11], ["N05", 12], ["N09", 8], ["N10", 10], ["N13", 13]],
+    "N15": [["N05", 8], ["N06", 7], ["N08", 10]]
+  }
+}

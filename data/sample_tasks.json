@@ -1,0 +1,21 @@
+{
+  "shift_config": {
+    "shift_name": "Shift Penuh Harian (08.00 - 16.00 WIB)",
+    "depot": "N01",
+    "w_max": 480
+  },
+  "tasks": [
+    { "id": "T01", "node": "N02", "service_name": "Cuci AC Split 1 PK", "duration": 45, "deadline": 420, "priority": 1 },
+    { "id": "T02", "node": "N03", "service_name": "Korsleting Panel MCB Utama", "duration": 50, "deadline": 90, "priority": 3 },
+    { "id": "T03", "node": "N05", "service_name": "Pipa Induk Bocor Deras", "duration": 60, "deadline": 150, "priority": 3 },
+    { "id": "T04", "node": "N04", "service_name": "Perbaikan Pompa Air Mati", "duration": 45, "deadline": 240, "priority": 2 },
+    { "id": "T05", "node": "N08", "service_name": "Servis Rutin Kulkas 2 Pintu", "duration": 40, "deadline": 450, "priority": 1 },
+    { "id": "T06", "node": "N06", "service_name": "Isi Freon R32 & Cek Tekanan", "duration": 35, "deadline": 300, "priority": 2 },
+    { "id": "T07", "node": "N07", "service_name": "Ganti Stop Kontak Terbakar", "duration": 40, "deadline": 180, "priority": 3 },
+    { "id": "T08", "node": "N11", "service_name": "Pembersihan Toren Air", "duration": 55, "deadline": 480, "priority": 1 },
+    { "id": "T09", "node": "N05", "service_name": "Bongkar Pasang AC Kantor (Co-located)", "duration": 50, "deadline": 360, "priority": 2 },
+    { "id": "T10", "node": "N10", "service_name": "Instalasi Water Heater", "duration": 60, "deadline": 400, "priority": 2 },
+    { "id": "T11", "node": "N09", "service_name": "Perbaikan Mesin Cuci Error", "duration": 35, "deadline": 300, "priority": 2 },
+    { "id": "T12", "node": "N02", "service_name": "Cek Kebocoran Pipa Wastafel", "duration": 30, "deadline": 480, "priority": 1 }
+  ]
+}
