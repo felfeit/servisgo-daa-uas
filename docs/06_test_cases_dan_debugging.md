@@ -51,3 +51,59 @@ RUNNING UNIT TEST SUITE: SERVISGO DAA OPTIMIZER (D08)
 ------------------------------------------------------------------------
 SUMMARY: 8/8 Tests Passed (100.0%) | Total Elapsed Time: 3.48 ms
 ========================================================================
+```
+
+---
+
+## 3. Debugging Log & Bug Fixes
+
+Selama proses pengembangan dan pengujian awal prototipe, ditemukan **tiga kesalahan logika (*bug*)** yang berhasil diidentifikasi, diperbaiki, dan diuji ulang:
+
+### 3.1. Bug #1: ZeroDivisionError on Co-Located Tasks
+
+* **Gejala (*Symptom*):** Saat menguji dataset operasional Tangerang Selatan yang memiliki dua pesanan di lokasi yang sama (`T03` dan `T09` sama-sama berlokasi di `N05`), program berhenti mendadak dengan pesan error `ZeroDivisionError: float division by zero`.
+* **Penyebab (*Root Cause*):** Waktu tempuh antar dua titik yang identik bernilai `dist_matrix['N05']['N05'] = 0`. Rumus skor awal membagi prioritas langsung dengan `travel_to_candidate` tanpa penanganan nilai nol.
+* **Perbaikan Kode:** Menambahkan konstanta *smoothing* `+ 1.0` pada bagian penyebut agar pembagian selalu valid sekaligus memberikan skor tertinggi saat jarak tempuh bernilai `0`:
+  ```python
+  # SEBELUM (Buggy):
+  score = (candidate.priority * 100.0) / travel_to_candidate
+
+  # SESUDAH (Fixed):
+  score = (candidate.priority * 100.0) / (travel_to_candidate + 1.0)
+  ```
+* **Verifikasi Uji Ulang:** Divalidasi melalui **TC-02** dan **TC-06**; `T03` dan `T09` berhasil dijadwalkan berurutan di `N05` tanpa error.
+
+### 3.2. Bug #2: Shift Overtime Due to Missing Return-to-Depot Check
+
+* **Gejala (*Symptom*):** Pada pengujian awal, teknisi menyelesaikan pekerjaan terakhir di menit ke-`230` (batas $W_{\max} = 240$), tetapi perjalanan pulang menuju `Depot` memakan waktu `35 menit` sehingga total jam kerja membengkak menjadi `265 menit` (*overtime* 25 menit).
+* **Penyebab (*Root Cause*):** Pengecekan kelayakan di dalam perulangan *Greedy* hanya memeriksa `finish_time <= w_max` tanpa memperhitungkan waktu perjalanan pulang dari lokasi tugas kandidat kembali ke `Depot`.
+* **Perbaikan Kode:** Menambahkan pengecekan *look-ahead* waktu kepulangan ke `Depot` di dalam syarat kelayakan tugas:
+  ```python
+  # SEBELUM (Buggy):
+  if finish_time <= candidate.deadline and finish_time <= w_max:
+
+  # SESUDAH (Fixed):
+  return_depot_time = finish_time + travel_back_to_depot
+  if finish_time <= candidate.deadline and return_depot_time <= w_max:
+  ```
+* **Verifikasi Uji Ulang:** Divalidasi melalui **TC-01** (`220/240 mnt`) dan **TC-04** (`240/240 mnt`); tidak ada lagi pelanggaran batas jam kerja.
+
+### 3.3. Bug #3: Unstable Tie-Breaking in Merge Sort
+
+* **Gejala (*Symptom*):** Ketika dua pesanan memiliki tingkat prioritas dan *deadline* yang sama persis (`T06` dan `T11`, keduanya `priority = 2` dan `deadline = 300`), pesanan yang masuk belakangan (`T11`) ditempatkan di depan pesanan yang masuk lebih awal (`T06`).
+* **Penyebab (*Root Cause*):** Fungsi penggabungan `_merge()` menggunakan operator perbandingan kurang dari murni (`<`), sehingga elemen dari subarray kanan diambil lebih dulu ketika nilainya setara dengan subarray kiri.
+* **Perbaikan Kode:** Mengubah operator perbandingan menjadi kurang dari atau sama dengan (`<=`) untuk mempertahankan urutan antrean awal (*FIFO*):
+  ```python
+  # SEBELUM (Buggy - Unstable):
+  if key_left < key_right:
+      merged.append(left[i])
+
+  # SESUDAH (Fixed - Stable):
+  if key_left <= key_right:
+      merged.append(left[i])
+  ```
+* **Verifikasi Uji Ulang:** Divalidasi melalui **TC-02** dan **TC-03**; `T06` tetap berada di depan `T11` setelah proses pengurutan selesai.
+
+---
+
+[← Sebelumnya: 05. Comparative Analysis & Contributions](05_analisis_komparatif.md) | [Kembali ke README](../README.md) | [Selanjutnya: 07. Reproduction Guide →](07_panduan_reproduksi.md)
