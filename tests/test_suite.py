@@ -67,7 +67,7 @@ class TestServisGoOptimizer(unittest.TestCase):
     def test_tc02_full_tangsel_dataset(self) -> None:
         """[TC-02] Normal: Full Tangsel Dataset (15 Nodes, 12 Tasks)."""
         graph_path = ROOT_DIR / "data" / "tangsel_road_graph.json"
-        tasks_path = ROOT_DIR / "data" / "daily_tasks.json"
+        tasks_path = ROOT_DIR / "data" / "sample_tasks.json"
 
         road_graph = load_graph_from_json(graph_path)
         shift_cfg, daily_tasks = load_tasks_from_json(tasks_path)
