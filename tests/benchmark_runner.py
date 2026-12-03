@@ -227,7 +227,7 @@ def main() -> None:
 
     # Skenario 2: Operasional Penuh Tangsel (N=12, |V|=15)
     graph_path = ROOT_DIR / "data" / "tangsel_road_graph.json"
-    tasks_path = ROOT_DIR / "data" / "daily_tasks.json"
+    tasks_path = ROOT_DIR / "data" / "sample_tasks.json"
     if graph_path.exists() and tasks_path.exists():
         road_graph = load_graph_from_json(graph_path)
         shift_cfg, daily_tasks = load_tasks_from_json(tasks_path)

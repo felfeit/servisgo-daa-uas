@@ -127,7 +127,7 @@ def main() -> None:
     """Entry point CLI untuk menjalankan simulasi pada dataset Tangerang Selatan."""
     base_dir = Path(__file__).resolve().parent.parent
     graph_path = base_dir / "data" / "tangsel_road_graph.json"
-    tasks_path = base_dir / "data" / "daily_tasks.json"
+    tasks_path = base_dir / "data" / "sample_tasks.json"
 
     if not graph_path.exists() or not tasks_path.exists():
         print("Dataset JSON tidak ditemukan di direktori 'data/'.")
