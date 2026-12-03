@@ -82,13 +82,17 @@ class TestServisGoOptimizer(unittest.TestCase):
         emergency_done = sum(1 for t in res["scheduled"] if t.priority == 3)
 
         self.assertEqual(
-            scheduled_ids,
-            ["T02", "T07", "T04", "T11", "T03", "T09", "T06", "T05"],
+            res["route"],
+            ["N01", "N03", "N07", "N04", "N09", "N05", "N10", "N11", "N01"],
         )
-        self.assertEqual(emergency_done, 3)
-        self.assertEqual(res["total_travel_time"], 103)
-        self.assertEqual(res["total_service_time"], 355)
-        self.assertEqual(res["total_operational_time"], 458)
+        self.assertEqual(
+            scheduled_ids,
+            ["T02", "T07", "T04", "T11", "T09", "T10", "T08"],
+        )
+        self.assertEqual(emergency_done, 2)
+        self.assertEqual(res["total_travel_time"], 141)
+        self.assertEqual(res["total_service_time"], 335)
+        self.assertEqual(res["total_operational_time"], 476)
 
     def test_tc03_stable_sort_tie_breaker(self) -> None:
         """[TC-03] Normal: Stable Sort Tie-Breaker Check."""

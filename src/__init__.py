@@ -12,7 +12,6 @@ from src.models import (
     load_graph_from_json,
     load_tasks_from_json,
 )
-from src.optimizer import compare_with_fcfs, solve_servisgo_routing
 
 __all__ = [
     "Task",
@@ -20,6 +19,4 @@ __all__ = [
     "RoadGraph",
     "load_graph_from_json",
     "load_tasks_from_json",
-    "solve_servisgo_routing",
-    "compare_with_fcfs",
 ]
