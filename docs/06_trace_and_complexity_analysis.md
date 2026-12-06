@@ -1,150 +1,117 @@
-# 04. Execution Trace & Complexity Analysis (D06)
+# 06. Execution Trace and Complexity Analysis (D06)
 
-## Table of Contents
+## Contents
 
-- [04. Execution Trace \& Complexity Analysis (D06)](#04-execution-trace--complexity-analysis-d06)
-  - [Table of Contents](#table-of-contents)
-  - [1. Execution Trace](#1-execution-trace)
-    - [1.1. Step 1: Sorting with Merge Sort](#11-step-1-sorting-with-merge-sort)
-    - [1.2. Step 2: Dijkstra's Algorithm from Depot (`A`)](#12-step-2-dijkstras-algorithm-from-depot-a)
-    - [1.3. Step 3: Greedy Task Selection \& Routing](#13-step-3-greedy-task-selection--routing)
-  - [2. Algorithm Correctness Analysis](#2-algorithm-correctness-analysis)
-    - [2.1. Merge Sort Correctness](#21-merge-sort-correctness)
-    - [2.2. Dijkstra's Algorithm Correctness](#22-dijkstras-algorithm-correctness)
-    - [2.3. Greedy Routing Feasibility Guarantee](#23-greedy-routing-feasibility-guarantee)
-  - [3. Time \& Space Complexity Analysis](#3-time--space-complexity-analysis)
-    - [3.1. Analisis Per Komponen Algoritma](#31-analisis-per-komponen-algoritma)
-    - [3.2. Kompleksitas Total Sistem Terintegrasi](#32-kompleksitas-total-sistem-terintegrasi)
-  - [4. System Assumptions \& Impact of Input Size Growth](#4-system-assumptions--impact-of-input-size-growth)
-    - [4.1. Core Modeling Assumptions](#41-core-modeling-assumptions)
-    - [4.2. Input Size Growth Sensitivity Analysis](#42-input-size-growth-sensitivity-analysis)
+- [06. Execution Trace and Complexity Analysis (D06)](#06-execution-trace-and-complexity-analysis-d06)
+  - [Contents](#contents)
+  - [1. Merge Sort Trace](#1-merge-sort-trace)
+  - [2. Dijkstra Trace](#2-dijkstra-trace)
+  - [3. Greedy Trace](#3-greedy-trace)
+  - [4. Correctness and Constraint Guarantees](#4-correctness-and-constraint-guarantees)
+  - [5. Complexity and Scaling Impact](#5-complexity-and-scaling-impact)
 
----
+Trace di bawah memakai dataset Tangsel CLI: `N=12`, 15 simpul, depot `N01`,
+`W_max=480`. Kompleksitas memakai `N` jumlah tugas, `V` jumlah simpul, `E`
+jumlah entri sisi, dan `K` simpul aktif unik.
 
-## 1. Execution Trace
+## 1. Merge Sort Trace
 
-Penelusuran langkah demi langkah (*trace*) berikut memakai dataset simulasi (`data/small_sample/`) dengan batas jam kerja shift pagi **$W_{\max} = 240\text{ menit}$**, titik berangkat dan pulang di **`Depot (A)`**, peta jaringan jalan berisi 6 titik (`A–F`), serta 4 pesanan pelanggan (`T1–T4`) sesuai rancangan pada [03. Arsitektur & Desain Solusi (D03)](03_arsitektur_dan_desain.md).
+Kunci pengurutan adalah `(-priority, deadline)`. Daftar awal mengikuti urutan
+`T01` sampai `T12`. Pemecahan rekursif menghasilkan potongan satu elemen,
+kemudian penggabungan memberi urutan:
 
-### 1.1. Step 1: Sorting with Merge Sort
+```text
+[T01..T06] -> [T02, T03, T04, T06, T01, T05]
+[T07..T12] -> [T07, T11, T09, T10, T08, T12]
+Gabungan    -> [T02, T03, T07, T04, T06, T11, T09, T10, T01, T05, T08, T12]
+```
 
-Pada tahap ini, daftar pesanan diurutkan menggunakan dua patokan sekaligus: pesanan dengan **tingkat prioritas (`priority`) lebih tinggi** diletakkan di depan, lalu jika prioritasnya sama, pesanan dengan **batas waktu (`deadline`) paling mendesak** didahulukan. Dalam kode, hal ini ditulis dengan kunci pembanding `(-priority, deadline)`.
+T02, T03, T07 berprioritas 3 dan berurutan deadline 90, 150, 180. Prioritas
+2 diurutkan T04, T06, T11, T09, T10 menurut deadline 240, 300, 300, 360, 400.
+T06 tetap mendahului T11 karena keduanya berkunci sama dan `_merge()` memilih
+elemen kiri menggunakan `<=`. Tugas prioritas 1 mengakhiri urutan.
 
-- **Kondisi Awal Daftar Pesanan ($N = 4$):**
-  $$[\;\mathbf{T1}\;(p=1, dl=240),\;\; \mathbf{T2}\;(p=3, dl=90),\;\; \mathbf{T3}\;(p=2, dl=180),\;\; \mathbf{T4}\;(p=1, dl=200)\;]$$
+## 2. Dijkstra Trace
 
-| Tahap Proses        | Langkah yang Dilakukan            | Potongan Daftar yang Diproses | Hasil Sementara                       | Penjelasan Keputusan                                                                                                                                                                                                                                                                                                                                      |
-| :------------------ | :-------------------------------- | :---------------------------- | :------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1. Pecah (L1)**   | Bagi daftar di tengah (`mid = 2`) | `[T1, T2, T3, T4]`            | `Kiri: [T1, T2]`; `Kanan: [T3, T4]` | Daftar awal dipecah menjadi dua bagian yang sama besar.                                                                                                                                                                                                                                                                                                   |
-| **2. Pecah (L2)**   | Pecah bagian kiri (`mid = 1`)     | `[T1, T2]`                    | `[T1]` dan `[T2]`                     | Berhenti memecah karena tiap potongan sudah tinggal 1 data.                                                                                                                                                                                                                                                                                               |
-| **3. Gabung (L2)**  | Gabungkan potongan kiri           | `[T1]` vs `[T2]`              | **`[T2, T1]`**                        | Prioritas `T2` (`3`) lebih tinggi daripada `T1` (`1`), sehingga `T2` masuk lebih dulu.                                                                                                                                                                                                                                                                    |
-| **4. Pecah (L2)**   | Pecah bagian kanan (`mid = 1`)    | `[T3, T4]`                    | `[T3]` dan `[T4]`                     | Berhenti memecah karena tiap potongan sudah tinggal 1 data.                                                                                                                                                                                                                                                                                               |
-| **5. Gabung (L2)**  | Gabungkan potongan kanan          | `[T3]` vs `[T4]`              | **`[T3, T4]`**                        | Prioritas `T3` (`2`) lebih tinggi daripada `T4` (`1`), sehingga `T3` masuk lebih dulu.                                                                                                                                                                                                                                                                    |
-| **6. Gabung Akhir** | Gabungkan hasil kiri dan kanan    | `[T2, T1]` vs `[T3, T4]`      | **`[T2, T3, T4, T1]`**                | Bandingkan `T2` (`p=3`) vs `T3` (`p=2`) $\rightarrow$ ambil **`T2`**; bandingkan `T1` (`p=1`) vs `T3` (`p=2`) $\rightarrow$ ambil **`T3`**; bandingkan `T1` (`p=1, dl=240`) vs `T4` (`p=1, dl=200`) $\rightarrow$ ambil **`T4`** karena `dl` lebih cepat; masukkan sisa data $\rightarrow$ **`T1`** |
+Matriks dibangun dari 11 simpul aktif unik: depot N01 dan lokasi tugas
+N02–N11. Dijkstra tetap menelusuri graf lengkap 15 simpul, termasuk simpang
+transit N12–N15.
 
----
+Contoh run dari N01:
 
-### 1.2. Step 2: Dijkstra's Algorithm from Depot (`A`)
+1. Inisialisasi jarak N01=0 dan lainnya tak hingga. Relaksasi sisi langsung
+   memberi N02=10, N08=14, N12=8.
+2. Min-heap mengeluarkan N12 pada jarak 8; relaksasi dari N12 memberi N11=18
+   dan N03=21. Entri yang tidak memperbaiki jarak yang sudah ada diabaikan.
+3. N02 (10), N08 (14), N11 (18), lalu N03 (21) dikeluarkan berikutnya sesuai
+   prioritas; N03 memberi jalur N07=33. Proses berlanjut sampai heap kosong.
+4. Nilai akhir dari N01 ke simpul aktif adalah:
 
-Algoritma Dijkstra dijalankan untuk setiap titik aktif yang punya pesanan maupun titik markas (`A, B, C, D, E`). Tabel di bawah ini melacak cara kerja antrean prioritas (`Min-Heap`) dan pembaruan catatan jarak tercepat (`dist[]`) saat menghitung waktu tempuh dari **`Depot (A)`** ke semua titik di peta:
+| Tujuan |  N01 |  N02 |  N03 |  N04 |  N05 |  N06 |  N07 |  N08 |  N09 |  N10 |  N11 |
+| ------ | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Menit  |    0 |   10 |   21 |   40 |   32 |   25 |   33 |   14 |   31 |   49 |   18 |
 
-| Langkah  | Titik yang Diproses `(jarak, u)` | Jalan Tetangga `(v, waktu)` yang Dicek           | Cek Jalur Lebih Singkat (`dist[u] + waktu < dist[v]`)                                                                                                                 | Catatan Jarak `dist[A..F]` Terbaru      | Isi Antrean `Min-Heap` Setelah Langkah |
-| :------- | :------------------------------- | :----------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------- | :------------------------------------- |
-| **Awal** | —                                | —                                                | Titik asal `A` diisi `0` menit, titik lain diisi `∞` (belum terjangkau)                                                                                               | `A:0, B:∞, C:∞, D:∞, E:∞, F:∞`          | `[(0, A)]`                             |
-| **1**    | `(0, A)`                         | `(B, 15)`; `(C, 25)`; `(F, 10)`              | `0 + 15 < ∞` $\rightarrow$ Catat `B = 15`; `0 + 25 < ∞` $\rightarrow$ Catat `C = 25`; `0 + 10 < ∞` $\rightarrow$ Catat `F = 10`                                   | `A:0, B:15, C:25, D:∞, E:∞, F:10`       | `[(10, F), (15, B), (25, C)]`          |
-| **2**    | `(10, F)`                        | `(A, 10)`; `(C, 20)`; `(E, 25)`              | `10 + 10 = 20 > 0` (`A` tetap); `10 + 20 = 30 > 25` (`C` tetap); `10 + 25 < ∞` $\rightarrow$ **Catat `E = 35`**                                                   | `A:0, B:15, C:25, D:∞, E:35, F:10`      | `[(15, B), (25, C), (35, E)]`          |
-| **3**    | `(15, B)`                        | `(A, 15)`; `(C, 30)`; `(D, 20)`; `(E, 25)` | `15 + 15 = 30 > 0` (`A` tetap); `15 + 30 = 45 > 25` (`C` tetap); `15 + 20 < ∞` $\rightarrow$ **Catat `D = 35`**; `15 + 25 = 40 > 35` (`E` tetap `35` lewat `F`) | `A:0, B:15, C:25, D:35, E:35, F:10`     | `[(25, C), (35, D), (35, E)]`          |
-| **4**    | `(25, C)`                        | `(A, 25), (B, 30), (D, 15), (F, 20)`             | Semua rute lewat `C` tidak lebih cepat dari catatan yang sudah ada                                                                                                    | `A:0, B:15, C:25, D:35, E:35, F:10`     | `[(35, D), (35, E)]`                   |
-| **5**    | `(35, D)`                        | `(B, 20), (C, 15), (E, 10)`                      | `35 + 10 = 45 > 35` (`E` tetap `35`)                                                                                                                                  | `A:0, B:15, C:25, D:35, E:35, F:10`     | `[(35, E)]`                            |
-| **6**    | `(35, E)`                        | `(B, 25), (D, 10), (F, 25)`                      | Tidak ada jalur baru yang lebih singkat; antrean kosong                                                                                                               | **`A:0, B:15, C:25, D:35, E:35, F:10`** | `[]` *(Selesai)*                       |
+Contoh pemanfaatan jalur transit: N01→N03 memiliki jarak 21 menit melalui
+N12; N01→N07 berjarak 33 menit melalui N12 dan N03. Untuk rute yang dipilih,
+leg terpendeknya adalah N01→N03=21, N03→N07=12, N07→N04=15,
+N04→N09=12, N09→N05=10, N05→N10=22, N10→N11=31, dan N11→N01=18 menit.
 
-> **Temuan Jalur Transit:** Pada Langkah 2 dan 3, Dijkstra membuktikan bahwa perjalanan dari `A` ke `E` (dan arah sebaliknya) lebih cepat ditempuh melalui simpang transit `F` (`A -> F -> E` = **35 menit**) dibandingkan melewati `B` (`A -> B -> E` = 40 menit).
+## 3. Greedy Trace
 
----
+Di setiap putaran, kode memindai kandidat sesuai urutan Merge Sort, memeriksa
+`finish_time <= deadline` dan `return_depot_time <= W_max`, lalu memilih skor
+terbesar. Nilai skor di bawah dibulatkan untuk penyajian; perhitungan kode
+menggunakan float.
 
-### 1.3. Step 3: Greedy Task Selection & Routing
+| Putaran | Posisi / waktu awal | Pilihan (jarak; selesai; skor) | Alasan ringkas                                               |
+| ------: | ------------------- | ------------------------------ | ------------------------------------------------------------ |
+|       1 | N01 / 0             | T02 (21; 71; 13,6364)          | Skor tertinggi di antara kandidat layak; deadline 90         |
+|       2 | N03 / 71            | T07 (12; 123; 23,0769)         | T03 selesai menit 166, melewati deadline 150                 |
+|       3 | N07 / 123           | T04 (15; 183; 12,5000)         | Skor layak tertinggi                                         |
+|       4 | N04 / 183           | T11 (12; 230; 15,3846)         | Skor layak tertinggi                                         |
+|       5 | N09 / 230           | T09 (10; 290; 18,1818)         | Skor layak tertinggi                                         |
+|       6 | N05 / 290           | T10 (22; 372; 8,6957)          | T06 selesai menit 339 dan melewati deadline 300              |
+|       7 | N10 / 372           | T08 (31; 458; 3,1250)          | Perkiraan pulang dari N11 selesai menit 476                  |
+|       8 | N11 / 458           | Tidak ada                      | Tugas tersisa gagal deadline atau batas shift; loop berhenti |
 
-Kondisi awal sebelum perulangan dimulai: `curr_node = A`, `curr_time = 0`, `total_travel = 0`, `W_max = 240`, dan `Visited = {}` (belum ada tugas yang diambil). Pada tiap putaran, sistem menghitung skor kelayakan cepat untuk semua tugas tersisa yang memenuhi batas *deadline* dan waktu pulang ke markas.
+State akhir: `curr_time=458` sebelum pulang; perjalanan N11→N01 menambah
+18 menit. Dengan demikian perjalanan total `21+12+15+12+10+22+31+18=141`,
+servis `50+40+45+35+50+60+55=335`, dan operasional `141+335=476`.
+Tugas terjadwal `[T02,T07,T04,T11,T09,T10,T08]`; sisanya
+`[T03,T06,T01,T05,T12]`.
 
-| Putaran | Posisi & Jam Berjalan | Tugas yang Belum Diambil                                     |           Waktu Tempuh (`Travel`)            | Cek Batas Pelanggan (`Selesai <= dl`)                                                                                                       | Cek Pulang ke Depot (`Selesai + Pulang <= 240`)                                                                                        |   Skor Kelayakan $\frac{p \times 100}{\text{Travel}+1}$   | Keputusan & Perubahan Kondisi                                                                                      |
-| :------ | :-------------------- | :----------------------------------------------------------- | :------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------- |
-| **1**   | `Node A`; `t = 0`   | **T2 (Node C)**; T3 (Node D); T4 (Node E); T1 (Node B) | `25 mnt`; `35 mnt`; `35 mnt`; `15 mnt` | `0+25+45 = 70 <= 90` (**Aman**); `0+35+50 = 85 <= 180` (**Aman**); `0+35+40 = 75 <= 200` (**Aman**); `0+15+60 = 75 <= 240` (**Aman**) | `70+25 = 95 <= 240` (**Aman**); `85+35 = 120 <= 240` (**Aman**); `75+35 = 110 <= 240` (**Aman**); `75+15 = 90 <= 240` (**Aman**) | **T2: `11,54`**; T3: `5,56`; T4: `2,78`; T1: `6,25` | **Pilih `T2` (Node C)**; `curr_node = C`; `curr_time = 70`; `total_travel = 25`; `Visited = {T2}`          |
-| **2**   | `Node C`; `t = 70`  | **T3 (Node D)**; T4 (Node E); T1 (Node B)                |       `15 mnt`; `25 mnt`; `30 mnt`       | `70+15+50 = 135 <= 180` (**Aman**); `70+25+40 = 135 <= 200` (**Aman**); `70+30+60 = 160 <= 240` (**Aman**)                              | `135+35 = 170 <= 240` (**Aman**); `135+35 = 170 <= 240` (**Aman**); `160+15 = 175 <= 240` (**Aman**)                               |        **T3: `12,50`**; T4: `3,85`; T1: `3,23`        | **Pilih `T3` (Node D)**; `curr_node = D`; `curr_time = 135`; `total_travel = 40`; `Visited = {T2, T3}`     |
-| **3**   | `Node D`; `t = 135` | **T4 (Node E)**; T1 (Node B)                               |             `10 mnt`; `20 mnt`             | `135+10+40 = 185 <= 200` (**Aman**); `135+20+60 = 215 <= 240` (**Aman**)                                                                  | `185+35 = 220 <= 240` (**Aman**); `215+15 = 230 <= 240` (**Aman**)                                                                   |               **T4: `9,09`**; T1: `4,76`                | **Pilih `T4` (Node E)**; `curr_node = E`; `curr_time = 185`; `total_travel = 50`; `Visited = {T2, T3, T4}` |
-| **4**   | `Node E`; `t = 185` | T1 (Node B)                                                  |                   `25 mnt`                   | `185+25+60 = 270 > 240` (**Lewat Batas**)                                                                                                   | `270+15 = 285 > 240` (**Lewat Batas**)                                                                                                 |                         *Ditolak*                         | **Perulangan Berhenti**; pulang `E -> A` (`+35 mnt`); `total_travel = 85 mnt`; `curr_time = 220 mnt`       |
+## 4. Correctness and Constraint Guarantees
 
----
+- **Merge Sort:** Invariant `_merge()` adalah prefix `merged` selalu terurut
+  dan berisi elemen terkecil berikutnya dari dua prefix input yang belum
+  dikonsumsi. Base case list berukuran 0 atau 1 sudah terurut. Penggabungan
+  stabil mempertahankan urutan input pada kunci identik.
+- **Dijkstra:** Dengan bobot non-negatif, jarak minimum yang dikeluarkan dari
+  min-heap tidak dapat diperbaiki melalui sisi yang belum diproses. Setiap
+  relaksasi hanya mengganti jarak bila ditemukan nilai yang lebih kecil;
+  entri heap usang dilewati. Bobot negatif ditolak.
+- **Greedy:** Setiap tugas yang dimasukkan telah lolos tenggat penyelesaian dan
+  perkiraan waktu pulang ke depot pada saat pemilihan. Karena rute hanya
+  bertambah melalui kandidat yang lolos cek tersebut, hasil terjadwal
+  memenuhi kedua kendala itu, dengan asumsi bobot jalan dan durasi benar.
+  Jaminan ini tidak menyatakan jadwal optimal atau bahwa semua tugas feasible
+  akan terpilih.
 
-## 2. Algorithm Correctness Analysis
+## 5. Complexity and Scaling Impact
 
-### 2.1. Merge Sort Correctness
+| Komponen           | Waktu                                                                   | Ruang tambahan                                                                                        |
+| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Merge Sort         | `Theta(N log N)`                                                        | `O(N)` untuk hasil merge dan `O(log N)` stack rekursi; total `O(N)`                                   |
+| Satu Dijkstra heap | `O((V+E) log V)` pada graf sederhana                                    | `O(V+E)` termasuk graf/heap; tabel jarak `O(V)`                                                       |
+| Matriks jarak      | `K` pencarian: `O(K(V+E) log V)`                                        | Kode menyimpan semua dictionary hasil Dijkstra, masing-masing berisi jarak simpul graf: `O(KV + K^2)` |
+| Greedy             | Paling banyak N putaran, tiap putaran memindai hingga N tugas: `O(N^2)` | `O(N)` di luar matriks                                                                                |
+| Total              | `O(N log N + K(V+E) log V + N^2)`                                       | `O(V+E+KV+K^2+N)`                                                                                     |
 
-Kebenaran fungsi penggabungan `_merge(left, right)` dijamin oleh aturan tetap (*loop invariant*) yang selalu berlaku di setiap langkah perulangan `while`, yaitu **daftar sementara `merged` selalu dalam keadaan terurut dari awal hingga akhir**:
-
-- **Sebelum Perulangan Dimulai:** Daftar `merged` masih kosong (`[]`), sehingga secara otomatis tidak menyalahi urutan apa pun.
-- **Selama Perulangan Berjalan:** Di tiap langkah, sistem membandingkan elemen terdepan dari potongan kiri (`left[i]`) dan potongan kanan (`right[j]`) memakai operator `<=`, lalu memindahkan yang lebih tinggi prioritasnya ke belakang `merged`. Karena `left` dan `right` sudah rapi terurut dari tahap pemecahan sebelumnya, memindahkan elemen terbaik berikutnya menjamin `merged` tetap rapi, sekaligus menjaga urutan antrean awal (*stable sort*) saat ada dua tugas bernilai sama.
-- **Saat Perulangan Selesai:** Begitu salah satu potongan daftar habis, seluruh sisa elemen dari potongan pasangannya tinggal disalin ke belakang `merged`, menghasilkan daftar tugas yang terurut sempurna.
-
-### 2.2. Dijkstra's Algorithm Correctness
-
-Algoritma Dijkstra menjamin rute yang ditemukan dari titik asal ke setiap lokasi tujuan pasti merupakan rute tercepat karena dua alasan utama:
-
-- **Selalu Mendahulukan Jarak Terkecil:** Antrean prioritas (`min_heap`) memastikan titik yang paling dekat waktunya dari titik awal selalu diperiksa lebih dulu daripada titik yang jauh.
-- **Bobot Waktu Tidak Pernah Minus:** Karena waktu tempuh jalan raya selalu bernilai positif atau nol (`weight >= 0`), menambah ruas jalan baru tidak akan pernah mengurangi total waktu perjalanan. Jadi, begitu sebuah titik keluar dari `min_heap` untuk pertama kalinya, catatan waktu tempuhnya sudah final dan tidak mungkin ada rute memutar lain yang bisa lebih cepat lagi.
-
-### 2.3. Greedy Routing Feasibility Guarantee
-
-Walaupun algoritma *Greedy* memilih urutan kunjungan dengan aturan cepat (tanpa mencoba semua kombinasi rute), algoritma ini memberi **jaminan penuh bahwa jadwal yang dihasilkan pasti aman dan bisa dijalankan (*constraint safety*)**:
-
-- Sebelum sebuah tugas resmi dimasukkan ke jadwal (`scheduled_tasks`), tugas itu wajib lolos dua gerbang pemeriksaan di dalam blok `if`:
-  1. `finish_time <= candidate.deadline` (pekerjaan selesai sebelum atau tepat pada batas waktu permintaan pelanggan).
-  2. `finish_time + travel_back_to_depot <= w_max` (setelah selesai servis, teknisi masih punya cukup waktu untuk menyetir pulang ke `Depot` sebelum jam shift habis).
-- Karena dua syarat ini selalu dikunci di tiap langkah, sistem dijamin **tidak akan pernah** membuat jadwal yang terlambat ke pelanggan atau membuat teknisi lembur melebihi jam kerja.
-
----
-
-## 3. Time & Space Complexity Analysis
-
-### 3.1. Analisis Per Komponen Algoritma
-
-1. **Tahap 1 — Merge Sort**
-   - **Cara Kerja Beban:** Daftar berisi $N$ tugas terus dibelah dua sampai tersisa 1 elemen per bagian (menghasilkan $\log_2 N$ tingkat pembelahan), dan pada setiap tingkat semua $N$ data digabungkan kembali dalam waktu linear $O(N)$. Pola pembelahan ini dinyatakan dalam rumus:
-     $$T_{\text{sort}}(N) = 2T_{\text{sort}}\left(\frac{N}{2}\right) + O(N)$$
-   - **Kompleksitas Waktu:** Berdasarkan *Master Theorem* Kasus 2 ($a = 2, b = 2, f(N) = \Theta(N^{\log_2 2})$), kecepatannya selalu stabil di **$\Theta(N \log N)$** baik pada kondisi data terbaik, rata-rata, maupun terburuk.
-   - **Kompleksitas Ruang:** Membutuhkan memori tambahan **$O(N)$** untuk menampung daftar sementara saat proses penggabungan dan $O(\log N)$ untuk tumpukan pemanggilan fungsi rekursif, sehingga totalnya **$O(N)$**.
-
-2. **Tahap 2 — Dijkstra's Algorithm (Untuk Titik Aktif Saja)**
-   - **Satu Kali Pencarian:** Dengan representasi peta *Adjacency List* dan antrean *Binary Min-Heap*, setiap titik masuk/keluar antrean dalam waktu $O(\log V)$ dan setiap ruas jalan diperiksa paling banyak satu kali dalam $O(\log V)$, sehingga satu kali eksekusi memakan waktu **$O((V + E) \log V)$**.
-   - **Dijalankan Sebanyak $K$ Titik Aktif:** Alih-alih menghitung jarak dari seluruh persimpangan di kota, sistem hanya menjalankan Dijkstra dari $K$ titik yang benar-benar terlibat hari itu (1 `Depot` + lokasi pelanggan harian, di mana $K \le N + 1$). Total waktunya menjadi:
-     $$T_{\text{path}}(K, V, E) = O\big(K \cdot (V + E) \log V\big)$$
-   - **Kompleksitas Ruang:** Membutuhkan memori **$O(V + E + K^2)$** untuk menyimpan daftar jalan kota $O(V + E)$, antrean pencarian $O(V)$, dan tabel matriks jarak antar titik aktif $O(K^2)$.
-
-3. **Tahap 3 — Greedy Scheduling & Routing**
-   - **Kompleksitas Waktu:** Perulangan luar berjalan paling banyak $N$ kali (sebanyak jumlah tugas yang bisa dijadwalkan). Di tiap putaran, sistem meninjau sisa tugas yang belum dikunjungi (maksimal $N, N-1, \dots, 1$) sambil mengambil jarak antar titik langsung dari `dist_matrix` dalam waktu instan $O(1)$:
-     $$T_{\text{route}}(N) = \sum_{i=0}^{N-1} (N - i) = \frac{N(N + 1)}{2} = \Theta(N^2)$$
-   - **Kompleksitas Ruang:** Membutuhkan memori **$O(N)$** untuk menyimpan daftar rute `route`, tugas terpilih `scheduled_tasks`, dan catatan tugas yang sudah dikunjungi `visited_ids`.
-
-### 3.2. Kompleksitas Total Sistem Terintegrasi
-
-Karena ketiga tahap berjalan berurutan (dan jumlah titik aktif paling banyak $K \le N + 1$), gabungan beban waktu dan memori seluruh sistem ServisGo adalah:
-
-$$T_{\text{total}}(N, V, E) = \underbrace{\Theta(N \log N)}_{\text{Merge Sort}} + \underbrace{O\big(N (V + E) \log V\big)}_{\text{Dijkstra } K \text{ Titik}} + \underbrace{\Theta(N^2)}_{\text{Greedy Routing}}$$
-
-$$S_{\text{total}}(N, V, E) = O(V + E + N^2)$$
-
----
-
-## 4. System Assumptions & Impact of Input Size Growth
-
-### 4.1. Core Modeling Assumptions
-
-1. **Waktu Tempuh Jalan Dianggap Tetap & Tidak Negatif:** Waktu perjalanan antar titik ($w(u, v) \ge 0$) diasumsikan tidak berubah selama satu shift kerja berlangsung (belum menghitung macet mendadak per jam).
-2. **Estimasi Durasi Servis Dianggap Akurat:** Lama pengerjaan perbaikan di rumah pelanggan ($d_i$) dianggap sesuai perkiraan awal tiket pesanan dan tidak molor akibat kerusakan tambahan di lokasi.
-3. **Peralatan & Suku Cadang Teknisi Selalu Lengkap:** Teknisi diasumsikan sudah membawa seluruh alat dan suku cadang dari `Depot` saat berangkat, sehingga tidak perlu bolak-balik ke gudang di tengah shift.
-
-### 4.2. Input Size Growth Sensitivity Analysis
-
-| Skenario Pertumbuhan Ukuran Data                                                                                                             | Bagian yang Paling Terbebani (*Bottleneck*)  | Dampak terhadap Kecepatan Sistem                                                                                                                                                                                                                              |
-| :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Peta Kota Diperluas ($V, E$ membesar, $N$ tetap)** — *Contoh: Area layanan diperluas dari Tangsel ke seluruh Jabodetabek ($V = 50.000$).* | **Tahap 2: Dijkstra** — $O(K(V + E)\log V)$ | Waktu pencarian jalan ikut bertambah seiring membesarnya peta jalan kota. Namun, kecepatan Tahap 1 (*Merge Sort*) dan Tahap 3 (*Greedy*) tidak terpengaruh sama sekali karena jumlah pesanannya ($N$) tetap.                                                  |
-| **Pesanan Harian Melonjak ($N$ membesar, $V, E$ tetap)** — *Contoh: Promo servis besar-besaran ($N = 500$ pesanan di satu kecamatan).*      | **Tahap 3: Greedy Routing** — $\Theta(N^2)$ | Karena langkah pemilihan rute meningkat secara kuadratik ($\Theta(N^2)$), tahap ini menjadi paling dominan dibanding *Merge Sort* ($\Theta(N \log N)$), sementara jumlah pemanggilan Dijkstra tetap tertahan oleh banyaknya titik jalan yang ada ($K \le V$). |
-| **Beban Operasional Harian Normal ($N \le 200, \|V\| \le 2.500$)**                                                                           | **Seimbang (Di bawah 100 ms)**               | Seluruh rangkaian algoritma selesai dieksekusi dalam waktu kurang dari $85\text{ ms}$, jauh lebih cepat dari batas maksimal $2.000\text{ ms}$ ($2\text{ detik}$) yang ditetapkan pada kriteria keberhasilan D01.                                              |
+Kompleksitas ruang matriks aktual lebih besar daripada matriks `K×K` sederhana:
+`dijkstra_shortest_path()` mengembalikan jarak ke seluruh simpul graf dan
+`build_distance_matrix()` menyimpan hasil setiap source. Jika peta membesar
+sementara tugas tetap, biaya Dijkstra dan memori `K*V` meningkat. Jika jumlah
+tugas/lokasi aktif meningkat, jumlah source `K` dan iterasi Greedy meningkat;
+Greedy tumbuh kuadratik terhadap N. Runner aktual pada N=50, 100, 200
+menunjukkan waktu 30,99 ms, 132,19 ms, dan 828,98 ms pada satu eksekusi
+masing-masing; angka pengukuran dapat berubah antar mesin/run.

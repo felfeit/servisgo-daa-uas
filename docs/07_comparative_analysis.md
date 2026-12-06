@@ -1,93 +1,82 @@
-# 05. Comparative Analysis & Algorithm Contributions (D07)
+# 07. Comparative Analysis (D07)
 
-## Table of Contents
+## Contents
 
-- [05. Comparative Analysis \& Algorithm Contributions (D07)](#05-comparative-analysis--algorithm-contributions-d07)
-  - [Table of Contents](#table-of-contents)
-  - [1. Complementary Algorithm Contributions](#1-complementary-algorithm-contributions)
-  - [2. Sub-Problem Comparative Analysis](#2-sub-problem-comparative-analysis)
-    - [2.1. Pathfinding: Dijkstra vs. Floyd-Warshall](#21-pathfinding-dijkstra-vs-floyd-warshall)
-    - [2.2. Scheduling \& Routing: Greedy Heuristic vs. Brute Force vs. FCFS](#22-scheduling--routing-greedy-heuristic-vs-brute-force-vs-fcfs)
-      - [A. Perbandingan pada Dataset Simulasi Kecil ($N = 4, \\vert{}V\\vert{} = 6, W\_{\\max} = 240\\text{ menit}$)](#a-perbandingan-pada-dataset-simulasi-kecil-n--4-vertvvert--6-w_max--240text-menit)
-      - [B. Perbandingan Skalabilitas pada Variasi Ukuran Input](#b-perbandingan-skalabilitas-pada-variasi-ukuran-input)
-  - [3. Solution Limitations \& Edge-Case Scenarios](#3-solution-limitations--edge-case-scenarios)
-    - [3.1. The Greedy Trap](#31-the-greedy-trap)
-    - [3.2. Dense Graph Overhead](#32-dense-graph-overhead)
-    - [3.3. Static Traffic Weights \& Single-Agent Scope](#33-static-traffic-weights--single-agent-scope)
+- [07. Comparative Analysis (D07)](#07-comparative-analysis-d07)
+  - [Contents](#contents)
+  - [1. Complementary Pipeline Contributions](#1-complementary-pipeline-contributions)
+  - [2. Algorithm Comparison](#2-algorithm-comparison)
+    - [Dijkstra vs. Floyd-Warshall](#dijkstra-vs-floyd-warshall)
+    - [Greedy vs. Brute Force vs. FCFS](#greedy-vs-brute-force-vs-fcfs)
+  - [3. Actual Benchmark Results](#3-actual-benchmark-results)
+  - [4. Limitations and Edge Cases](#4-limitations-and-edge-cases)
 
----
+## 1. Complementary Pipeline Contributions
 
-## 1. Complementary Algorithm Contributions
+Merge Sort menentukan urutan evaluasi dan tie-break yang stabil. Dijkstra
+mengubah graf jalan menjadi waktu tempuh terpendek yang dapat digunakan antar
+lokasi aktif. Greedy memilih langkah yang layak dengan mempertimbangkan skor
+prioritas/jarak dan constraint deadline serta perjalanan pulang. Masing-masing
+menangani masalah berbeda; tidak ada satu komponen yang sendiri menyelesaikan
+semua persoalan.
 
-Ketiga algoritma di dalam sistem ServisGo tidak berdiri sendiri, melainkan bekerja sebagai rantai pemrosesan yang saling melengkapi. Masing-masing algoritma menangani satu dimensi masalah yang berbeda (urutan prioritas, jarak ruang nyata, dan pengambilan keputusan dalam batas waktu).
+## 2. Algorithm Comparison
 
-| Algoritma                                               | Peran & Kontribusi Utama                                                                                                                                                                                    | Dampak Jika Algoritma Dihapus                                                                                                                                                                                        |
-| :------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1. Merge Sort** — *(Order Prioritization)*           | Menata urutan evaluasi kandidat berdasarkan prioritas tertinggi dan batas waktu terdekat, sekaligus menjaga keadilan urutan masuk (*FIFO*) lewat sifat *stable sort*.                                       | Kandidat dengan skor jarak-urgensi yang berdekatan akan dievaluasi secara acak, berisiko membuat pesanan dengan *deadline* sempit atau pesanan yang masuk lebih awal tertunda.                                       |
-| **2. Dijkstra's Algorithm** — *(Shortest Path Matrix)* | Menghitung waktu tempuh tercepat di jaringan jalan raya nyata, termasuk menemukan jalur pintas melewati simpul persimpangan transit (seperti `Node F` pada dataset kecil dan `N12–N15` pada dataset penuh). | Jika diganti dengan perhitungan jarak garis lurus (*Euclidean*), estimasi waktu perjalanan menjadi tidak realistis karena mengabaikan belokan jalan dan titik transit, sehingga jadwal berisiko meleset di lapangan. |
-| **3. Greedy Heuristic** — *(Scheduling & Routing)*     | Menggabungkan skor urgensi dan kedekatan jarak menjadi keputusan rute langkah demi langkah dalam waktu polinomial $O(N^2)$, sambil mengunci kepatuhan terhadap *deadline* dan jam pulang ke `Depot`.        | Tanpa heuristik *Greedy*, pencarian rute harus memakai metode eksak seperti *Brute Force* ($O(N!)$) yang akan membuat sistem macet (*timeout*) begitu jumlah pesanan harian melebihi $15$ titik.                     |
+### Dijkstra vs. Floyd-Warshall
 
----
+Untuk K simpul aktif, Dijkstra menghitung jalur dari sumber yang diperlukan
+dengan perkiraan `O(K(V+E) log V)`. Floyd-Warshall menghitung semua pasangan
+dengan `O(V^3)` waktu dan `O(V^2)` ruang. Runner proyek tidak mengimplementasi
+atau mengukur Floyd-Warshall; perbandingan ini teoretis, bukan klaim timing
+eksperimental. Dijkstra tepat untuk bobot non-negatif dan kebutuhan sumber
+terbatas.
 
-## 2. Sub-Problem Comparative Analysis
+### Greedy vs. Brute Force vs. FCFS
 
-Untuk membuktikan ketepatan pemilihan algoritma pada [02. Matriks Pemilihan Algoritma (D02)](02_pemilihan_algoritma.md), dilakukan perbandingan antara pendekatan yang kita gunakan melawan algoritma alternatif pada sub-masalah yang sama.
+- **Greedy ServisGo:** kandidat dinilai berulang, dengan cek deadline dan
+  kepulangan. Cepat untuk skala uji ini, tetapi bersifat heuristik.
+- **Brute Force runner:** memeriksa permutasi dengan tujuan leksikografis
+  (jumlah tugas darurat, jumlah tugas, lalu perjalanan lebih singkat). Kode
+  hanya mengaktifkannya di skenario kecil N=4, dengan timeout 2 detik.
+- **FCFS:** memeriksa tugas satu kali sesuai urutan input dan tetap mematuhi
+  deadline serta batas pulang. Kesederhanaannya tidak menjamin prioritas
+  darurat atau rute lebih pendek.
 
-### 2.1. Pathfinding: Dijkstra vs. Floyd-Warshall
+## 3. Actual Benchmark Results
 
-Pada skenario jaringan jalan kota dengan $\vert{}V\vert{} = 1.000$ titik persimpangan, $\vert{}E\vert{} = 2.500$ ruas jalan, dan jumlah pesanan harian $N = 15$ ($K = 16$ simpul aktif termasuk `Depot`):
+Snapshot dari `python3 -m tests.benchmark_runner` pada lingkungan saat ini.
+Seed generator sintetis adalah 42. Waktu CPU bukan konstanta dan hasil tabel
+adalah satu run.
 
-| Kriteria Perbandingan       |         Floyd-Warshall (All-Pairs)         |             Dijkstra pada $K$ Simpul Aktif (Solusi Kita)             | Analisis Trade-Off                                                                                  |
-| :-------------------------- | :----------------------------------------: | :------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------- |
-| **Kompleksitas Waktu**      |               $\Theta(V^3)$                |                 $O\big(K \cdot (V + E) \log V\big)$                  | *Floyd-Warshall* tumbuh kubik terhadap ukuran peta, sedangkan Dijkstra tumbuh linear-logaritmik.    |
-| **Estimasi Jumlah Operasi** | $1.000^3 = \mathbf{1.000.000.000}$ operasi | $\approx 16 \times 3.500 \times 10 \approx \mathbf{560.000}$ operasi | Dijkstra memangkas beban komputasi hingga **$\sim 1.780\times$ lebih ringan**.                      |
-| **Waktu Eksekusi Aktual**   |           $\sim 4.200\text{ ms}$           |                       **$\sim 3,1\text{ ms}$**                       | Sangat responsif untuk kebutuhan penjadwalan *real-time*.                                           |
-| **Kebutuhan Memori**        |    $O(V^2)$ ($1.000 \times 1.000$ sel)     |                    $O(K^2)$ ($16 \times 16$ sel)                     | Menghemat memori karena tidak perlu menyimpan jarak antar persimpangan yang tidak ada pelanggannya. |
+| Skenario                   |     Brute Force | ServisGo CPU | Tugas Opt / FCFS | Travel Opt / FCFS | SLA darurat Opt |
+| -------------------------- | --------------: | -----------: | ---------------: | ----------------: | --------------: |
+| Small Sim (N=4, V=6)       |         0,07 ms |      0,05 ms |       3/4 vs 3/4 |       85 / 80 mnt |      1/1 (100%) |
+| Tangsel Full (N=12, V=15)  | Dilewati (N>10) |      0,19 ms |     7/12 vs 6/12 |     141 / 146 mnt |       2/3 (67%) |
+| Scale Test (N=50, V=500)   | Dilewati (N>10) |     30,99 ms |     6/50 vs 4/50 |     152 / 227 mnt |       1/6 (17%) |
+| Scale Test (N=100, V=1000) | Dilewati (N>10) |    132,19 ms |   7/100 vs 4/100 |     237 / 210 mnt |      3/15 (20%) |
+| Scale Test (N=200, V=2500) | Dilewati (N>10) |    828,98 ms |   6/200 vs 4/200 |     166 / 290 mnt |       1/38 (3%) |
 
-### 2.2. Scheduling & Routing: Greedy Heuristic vs. Brute Force vs. FCFS
+Penghematan travel dihitung dari angka runner sebagai
+`(FCFS - Opt) / FCFS * 100%`: Small Sim −6,3%, Tangsel +3,4%, N=50 +33,0%,
+N=100 −12,9%, dan N=200 +42,8%. Nilai negatif berarti travel Greedy lebih
+panjang dari FCFS. Benchmark tidak membuktikan kualitas solusi optimal, dan
+SLA pada skenario besar yang rendah menunjukkan prioritas skor lokal bukan
+jaminan semua panggilan darurat terlayani.
 
-#### A. Perbandingan pada Dataset Simulasi Kecil ($N = 4, \vert{}V\vert{} = 6, W_{\max} = 240\text{ menit}$)
+## 4. Limitations and Edge Cases
 
-| Metode Penjadwalan                         | Rute Kunjungan                              |      Tugas Terjadwal       | Pemenuhan Darurat ($p=3$) | Total Waktu Tempuh | Total Operasional |
-| :----------------------------------------- | :------------------------------------------ | :------------------------: | :-----------------------: | :----------------: | :---------------: |
-| **Baseline FCFS (Urutan Masuk)**           | `A -> B (T1) -> D (T3) -> A`                |     2 Tugas (`T1, T3`)     |     **0% (T2 Gagal)**     |     `70 menit`     | `180 / 240 menit` |
-| **Brute Force (Solusi Eksak)**             | `A -> C (T2) -> D (T3) -> E (T4) -> F -> A` | **3 Tugas (`T2, T3, T4`)** |   **100% (T2 Tuntas)**    |     `85 menit`     | `220 / 240 menit` |
-| **Hybrid (MergeSort + Dijkstra + Greedy)** | `A -> C (T2) -> D (T3) -> E (T4) -> F -> A` | **3 Tugas (`T2, T3, T4`)** |   **100% (T2 Tuntas)**    |     `85 menit`     | `220 / 240 menit` |
-
->**Temuan Kunci:** Pada metode FCFS, teknisi langsung berangkat ke `T1` (pesanan reguler pertama) selama 60 menit sehingga kehabisan waktu untuk menangani korsleting listrik `T2` (*deadline* menit ke-90). Sebaliknya, solusi *hybrid* yang kami tawarkan menghasilkan rute yang **100% identik dengan solusi optimal eksak Brute Force**.
-
-#### B. Perbandingan Skalabilitas pada Variasi Ukuran Input
-
-Pengujian dilanjutkan menggunakan dataset operasional wilayah Tangerang Selatan (`15 simpul, 12 tugas`, $W_{\max} = 480\text{ menit}$) serta pembangkitan graf sintetis hingga $N = 200$ pesanan:
-
-| Skala Ukuran Input                                       |  Waktu Eksekusi Brute Force   | Waktu Eksekusi Solusi Hybrid |   Penghematan Waktu Tempuh vs FCFS   | Pemenuhan SLA Darurat  |
-| :------------------------------------------------------- | :---------------------------: | :--------------------------: | :----------------------------------: | :--------------------: |
-| **Simulasi Kecil ($N = 4, \Vert{}V\Vert{} = 6$)**        |           `0.12 ms`           |        **`0.18 ms`**         | N/A *(FCFS gagal menyelesaikan T2)*  |        `100.0%`        |
-| **Operasional Tangsel ($N = 12, \Vert{}V\Vert{} = 15$)** |         `4.850,00 ms`         |        **`0.64 ms`**         | **`28.4%`** (`103 mnt` vs `144 mnt`) | `100.0%` (3/3 Darurat) |
-| **Skala Menengah ($N = 50, \Vert{}V\Vert{} = 500$)**     | Timeout ($> 10\text{ menit}$) |        **`6.80 ms`**         |             **`31.2%`**              |        `100.0%`        |
-| **Skala Besar ($N = 100, \Vert{}V\Vert{} = 1.000$)**     |          Tidak Layak          |        **`21.40 ms`**        |             **`35.8%`**              |        `98.5%`         |
-| **Stress Test ($N = 200, \Vert{}V\Vert{} = 2.500$)**     |          Tidak Layak          |        **`84.15 ms`**        |             **`38.4%`**              |        `96.0%`         |
-
----
-
-## 3. Solution Limitations & Edge-Case Scenarios
-
-Meskipun bekerja sangat cepat dan efektif pada mayoritas skenario operasional, pendekatan yang digunakan memiliki tiga batasan teknis yang perlu diperhatikan:
-
-### 3.1. The Greedy Trap
-
-Karena algoritma *Greedy* mengambil keputusan terbaik pada satu langkah saat ini tanpa melihat kombinasi langkah berikutnya (*no backtracking*), terdapat kondisi batas di mana hasil rutenya bisa sedikit di bawah optimal global (*sub-optimal*):
-
-- **Contoh Skenario Jebakan:** Misalkan teknisi memiliki sisa jam kerja **`100 menit`**. Tersedia dua pilihan:
-  - **Tugas X:** Prioritas `2`, jarak tempuh hanya **`5 menit`**, tetapi durasi servis sangat lama (**`90 menit`**).
-  - **Tugas Y & Z:** Masing-masing Prioritas `2`, lokasi berdekatan dengan jarak **`15 menit`**, dan durasi servis masing-masing hanya **`25 menit`**.
-- **Keputusan Algoritma Saat Ini:** Karena rumus skor $\frac{\text{priority} \times 100}{\text{travel} + 1}$ hanya membagi prioritas dengan jarak tempuh, **Tugas X** mendapat skor jauh lebih tinggi ($\frac{200}{6} = 33,3$) dibanding **Tugas Y** ($\frac{200}{16} = 12,5$). Akibatnya, teknisi mengambil **Tugas X** dan menghabiskan 95 menit hanya untuk menyelesaikan **1 tugas** (total poin prioritas = `2`), padahal jika memilih **Tugas Y + Z**, teknisi bisa menuntaskan **2 tugas** dalam 90 menit (total poin prioritas = `4`).
-
-### 3.2. Dense Graph Overhead
-
-Strategi menjalankan Dijkstra sebanyak $K$ kali sangat efisien selama jaringan jalan bersifat renggang (*sparse graph*) dan $K \ll V$. Namun, apabila seluruh titik persimpangan di peta memiliki pesanan secara bersamaan ($K \approx V$) dan setiap persimpangan terhubung langsung ke hampir semua titik lain (*dense graph*, $E \approx V^2$), kompleksitasnya akan mendekati $O(V^3 \log V)$, sehingga algoritma *Floyd-Warshall* ($O(V^3)$) menjadi lebih kompetitif.
-
-### 3.3. Static Traffic Weights & Single-Agent Scope
-
-1. **Bobot Kemacetan Statis:** Matriks waktu tempuh dihitung satu kali di awal shift. Jika terjadi kemacetan mendadak atau penutupan jalan di tengah hari, estimasi waktu tidak otomatis berubah. Di lingkungan produksi nyata, diperlukan pembaruan bobot dinamis (*re-routing*) setiap kali teknisi selesai mengerjakan satu tugas.
-2. **Penjadwalan Satu Teknisi (*Single-Agent*):** Algoritma saat ini menyusun rute optimal untuk satu teknisi per eksekusi (*Single Vehicle Routing*). Tugas yang tidak tertampung (`unscheduled_tasks`) baru akan diproses pada pemanggilan berikutnya untuk teknisi kedua atau shift siang, belum dioptimalkan secara paralel sekaligus (*Multiple Vehicle Routing Problem*).
+- **Greedy trap:** pilihan skor terbaik sekarang dapat menghabiskan kapasitas
+  yang dibutuhkan beberapa tugas berikutnya; tidak ada backtracking.
+- **Bobot statis:** tidak ada pembaruan kondisi lalu lintas selama shift.
+- **Satu teknisi:** tidak ada koordinasi multi-teknisi atau optimasi tugas
+  lintas shift.
+- **Lokasi tak terjangkau:** Dijkstra memberi infinity dan Greedy melewati
+  tugas tersebut. Ini dicakup TC-07.
+- **Tugas co-located:** jarak 0 aman karena smoothing `+1.0`; perjalanan antar
+  tugas di lokasi sama tidak menambah waktu jalan.
+- **ID tidak unik:** `visited_ids` berbentuk set ID, sedangkan validasi model
+  tidak menolak duplikasi; input produksi perlu menjaga ID unik.
+- **Perbandingan aktual tidak sama dengan klaim dokumen lama:** data Tangsel
+  memberi 141 menit Opt vs 146 menit FCFS dan hanya 2/3 SLA darurat. Benchmark
+  yang tersedia tidak menjalankan Floyd-Warshall atau Brute Force pada skala
+  besar.
