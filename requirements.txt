@@ -1,0 +1,5 @@
+# Hanya diperlukan oleh scripts/generate_figures.py.
+# src/ dan tests/ memakai Python standard library saja.
+# Diuji dengan matplotlib 3.11.2 dan numpy 2.5.4 (versi minimum belum diverifikasi).
+matplotlib
+numpy

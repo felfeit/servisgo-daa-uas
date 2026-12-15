@@ -27,9 +27,17 @@ python3 -m tests.test_suite
 python3 -m tests.benchmark_runner
 ```
 
-Tidak ada dependensi pihak ketiga yang tercantum di
-[requirements.txt](requirements.txt). Lihat [D09](docs/09_reproduction_guide.md)
-untuk langkah reproduksi dan keluaran acuan.
+Inti program (`src/` dan `tests/`) hanya memakai Python standard library.
+Pembuat grafik makalah `scripts/generate_figures.py` memerlukan `matplotlib`
+dan `numpy` (lihat [requirements.txt](requirements.txt)):
+
+```bash
+pip install -r requirements.txt
+python3 scripts/generate_figures.py   # dijalankan dari root repositori
+```
+
+Lihat [D09](docs/09_reproduction_guide.md) untuk langkah reproduksi dan keluaran
+acuan.
 
 ## Documentation D01–D09
 
