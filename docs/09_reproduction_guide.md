@@ -13,8 +13,13 @@
 
 - Python 3; dokumentasi ini diverifikasi dengan Python 3.14.5. Proyek tidak
   menetapkan versi minimum atau rentang dukungan resmi.
-- Tidak ada dependensi pihak ketiga di `requirements.txt` (file kosong pada
-  snapshot ini); modul yang digunakan berasal dari standard library.
+- Algoritma utama dan test memakai standard library. Generator gambar
+  `scripts/generate_figures.py` memerlukan `matplotlib` dan `numpy`; pasang
+  keduanya dari root repositori:
+
+  ```bash
+  python3 -m pip install -r requirements.txt
+  ```
 - Jalankan perintah dari root repositori agar import `src.*` berfungsi.
 
 ## 2. Project Structure
@@ -35,11 +40,14 @@ Dari direktori root:
 python3 -m src.optimizer
 python3 -m tests.test_suite
 python3 -m tests.benchmark_runner
+python3 scripts/generate_figures.py
 ```
 
 Perintah pertama menjalankan CLI pada file JSON di `data/`. Perintah kedua
 menjalankan delapan test menggunakan `unittest`. Perintah ketiga menjalankan
-perbandingan skala/baseline dan membuat graf sintetis deterministik.
+perbandingan skala/baseline dan membuat graf sintetis deterministik. Perintah
+keempat menghasilkan visualisasi dan snapshot benchmark; perintah ini
+memerlukan dependensi yang tercantum di `requirements.txt`.
 
 ## 4. Configuration and Reference Output
 
