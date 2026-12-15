@@ -1,0 +1,4 @@
+# Hanya digunakan untuk keperluan menggambar grafik dan diagram untuk program scripts/generate_figures.py.
+# src/ dan tests/ hanya memakai Python standard library.
+matplotlib
+numpy

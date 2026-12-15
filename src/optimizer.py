@@ -152,7 +152,7 @@ def main() -> None:
     print(f"SERVISGO ROUTING & SCHEDULING OPTIMIZER | {shift_cfg.shift_name}")
     print("=" * 72)
     print(f"Merge Sort Order : {opt['sorted_order']}")
-    print(f"Optimal Route    : {' -> '.join(opt['route'])}")
+    print(f"Greedy Route    : {' -> '.join(opt['route'])}")
     print(f"Scheduled ({len(opt['scheduled'])}/{len(daily_tasks)}) : {[t.id for t in opt['scheduled']]}")
     print(f"Unscheduled      : {[t.id for t in opt['unscheduled']]}")
     print(f"Emergency SLA    : {emergency_done}/{emergency_total} terpenuhi")

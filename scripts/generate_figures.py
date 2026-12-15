@@ -16,9 +16,11 @@ Cara menjalankan dari root repositori:
 import heapq
 import json
 import platform
+import subprocess
 import sys
+import textwrap
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -37,6 +39,10 @@ from src.algorithms.merge_sort import merge_sort_tasks
 from src.models import Task, load_graph_from_json, load_tasks_from_json
 from src.optimizer import solve_servisgo_routing
 from tests.benchmark_runner import evaluate_scenario, generate_synthetic_scenario
+from tests.exact_reference import exact_schedule_and_route
+
+BENCH_REPEATS = 10  # jumlah run terukur per skenario (ditambah 1 pemanasan)
+EXACT_MAX_TASKS_FOR_BENCH = 12  # skenario dengan N <= 12 mendapat acuan eksak (DP)
 
 IMAGES_DIR = ROOT_DIR / "images"
 RESULTS_DIR = ROOT_DIR / "results"
@@ -55,6 +61,23 @@ plt.rcParams.update(
         "axes.spines.right": False,
     }
 )
+
+
+def cpu_model() -> str:
+    """Nama CPU best-effort; `platform.processor()` sering kosong atau hanya 'arm'."""
+    try:
+        if sys.platform == "darwin":
+            return subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=5
+            ).strip()
+        if sys.platform.startswith("linux"):
+            with open("/proc/cpuinfo", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.lower().startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+    except Exception:  # noqa: BLE001 - informasi hardware hanya pelengkap
+        pass
+    return platform.processor() or "unknown"
 
 
 def dijkstra_shortest_paths_with_prev(
@@ -89,7 +112,79 @@ def reconstruct_physical_path(
         if curr == start:
             break
         curr = prev_map[start][curr]
+    else:
+        # Rantai pointer berakhir (None) sebelum mencapai `start`: tidak terjangkau.
+        raise ValueError(f"Simpul '{goal}' tidak terjangkau dari '{start}'.")
     return list(reversed(path))
+
+
+def explain_unscheduled(
+    task: Task,
+    opt_steps: List[Dict[str, Any]],
+    dist_matrix: Dict[str, Dict[str, float]],
+    depot: str,
+    w_max: int,
+) -> Dict[str, Any]:
+    """Menjelaskan mengapa `task` tidak masuk jadwal Greedy, berdasarkan trace.
+
+    Kelayakan `task` dicek dari setiap posisi/waktu sepanjang rute terjadwal
+    (awal shift, lalu setelah tiap tugas selesai). Tugas dinyatakan "tidak layak
+    setelah X" bila X adalah langkah pertama setelah posisi layak terakhirnya.
+    Kunci hasil: task, reason ('deadline' | 'w_max' | 'unreachable' |
+    'not_selected'), time (waktu selesai/pulang yang melanggar), after_task
+    (ID tugas pemicu; None bila tak layak sejak awal), after_finish.
+    """
+    inf = float("inf")
+    states = [(depot, 0, None)] + [
+        (s["to"], s["finish"], s["task"].id) for s in opt_steps
+    ]
+    verdicts: List[Tuple[Any, Any]] = []
+    for node, t_now, _ in states:
+        d_to = dist_matrix[node][task.node]
+        d_back = dist_matrix[task.node][depot]
+        if d_to == inf or d_back == inf:
+            verdicts.append(("unreachable", None))
+            continue
+        fin = t_now + int(d_to) + task.duration
+        if fin > task.deadline:
+            verdicts.append(("deadline", fin))
+        elif fin + int(d_back) > w_max:
+            verdicts.append(("w_max", fin + int(d_back)))
+        else:
+            verdicts.append((None, fin))
+
+    last_ok = max((i for i, (r, _) in enumerate(verdicts) if r is None), default=-1)
+    if last_ok == len(states) - 1:
+        return {
+            "task": task,
+            "reason": "not_selected",
+            "time": None,
+            "after_task": None,
+            "after_finish": None,
+        }
+    idx = last_ok + 1
+    reason, tm = verdicts[idx]
+    return {
+        "task": task,
+        "reason": reason,
+        "time": tm,
+        "after_task": states[idx][2],
+        "after_finish": states[idx][1] if idx > 0 else None,
+    }
+
+
+def describe_cause(info: Dict[str, Any]) -> str:
+    """Kalimat singkat penyebab sebuah tugas tidak terjadwal (dihitung dari data)."""
+    t = info["task"]
+    reason = info["reason"]
+    if reason == "unreachable":
+        return "simpul tidak terjangkau"
+    if reason == "not_selected":
+        return "masih layak di akhir rute, namun tidak terpilih"
+    when = f"setelah {info['after_task']} selesai" if info["after_task"] else "sejak awal shift"
+    if reason == "deadline":
+        return f"tidak layak {when} ({t.id} baru selesai mnt ke-{info['time']} > {t.deadline})"
+    return f"tidak layak {when} (jam pulang mnt ke-{info['time']} melewati batas shift)"
 
 
 def trace_execution_steps(
@@ -116,8 +211,11 @@ def trace_execution_steps(
         for cand in sorted_tasks:
             if cand.id in visited:
                 continue
-            t_to = int(dist_matrix[curr_node][cand.node])
-            t_back = int(dist_matrix[cand.node][depot])
+            d_to = dist_matrix[curr_node][cand.node]
+            d_back = dist_matrix[cand.node][depot]
+            if d_to == float("inf") or d_back == float("inf"):
+                continue  # sama seperti greedy_routing: lewati simpul tak terjangkau
+            t_to, t_back = int(d_to), int(d_back)
             fin = curr_time + t_to + cand.duration
             if fin <= cand.deadline and (fin + t_back) <= w_max:
                 score = (cand.priority * 100.0) / (t_to + 1.0)
@@ -158,8 +256,11 @@ def trace_execution_steps(
     fcfs_node, fcfs_time = depot, 0
     fcfs_steps: List[Dict[str, Any]] = []
     for cand in tasks:
-        t_to = int(dist_matrix[fcfs_node][cand.node])
-        t_back = int(dist_matrix[cand.node][depot])
+        d_to = dist_matrix[fcfs_node][cand.node]
+        d_back = dist_matrix[cand.node][depot]
+        if d_to == float("inf") or d_back == float("inf"):
+            continue  # sama seperti first_come_first_served: lewati simpul tak terjangkau
+        t_to, t_back = int(d_to), int(d_back)
         fin = fcfs_time + t_to + cand.duration
         if fin <= cand.deadline and (fin + t_back) <= w_max:
             fcfs_steps.append(
@@ -178,8 +279,16 @@ def trace_execution_steps(
 
     fcfs_return_travel = int(dist_matrix[fcfs_node][depot]) if fcfs_node != depot else 0
 
+    scheduled_ids = {s["task"].id for s in opt_steps}
+    unscheduled_info = {
+        t.id: explain_unscheduled(t, opt_steps, dist_matrix, depot, w_max)
+        for t in tasks
+        if t.id not in scheduled_ids
+    }
+
     return {
         "opt_steps": opt_steps,
+        "unscheduled_info": unscheduled_info,
         "opt_end_service": curr_time,
         "opt_return_travel": opt_return_travel,
         "opt_return_path": opt_return_path,
@@ -192,7 +301,7 @@ def trace_execution_steps(
 def generate_fig1_graph_route(
     adj_list: AdjacencyList, tasks: List[Task], trace: Dict[str, Any]
 ) -> None:
-    """Gambar 1: Topologi Graf Jalan Tangsel (15 Simpul, 55 Sisi) & Rute Optimal."""
+    """Gambar 1: Topologi Graf Jalan Tangsel & Rute Greedy ServisGo (jumlah simpul/sisi dihitung dari data)."""
     fig, ax = plt.subplots(figsize=(11.2, 7.0), dpi=300)
 
     nodes_meta = {
@@ -231,6 +340,11 @@ def generate_fig1_graph_route(
         "N07": (8.9, 0.8),
     }
 
+    weights = {(u, v): int(w) for u, nb in adj_list.items() for v, w in nb}
+    n_directed = len(weights)
+    n_pairs = len({tuple(sorted(k)) for k in weights})
+    one_way = sorted(k for k in weights if (k[1], k[0]) not in weights)
+
     drawn_pairs = set()
     for u, neighbors in adj_list.items():
         for v, w in neighbors:
@@ -240,12 +354,32 @@ def generate_fig1_graph_route(
             drawn_pairs.add(pair)
             x1, y1 = coords[u]
             x2, y2 = coords[v]
-            ax.plot([x1, x2], [y1, y2], color="#CBD5E1", lw=1.4, zorder=1)
+            if (v, u) not in weights:
+                # Jalan satu arah u -> v: gambar sebagai panah, bukan garis dua arah
+                ax.annotate(
+                    "",
+                    xy=(x2, y2),
+                    xytext=(x1, y1),
+                    arrowprops=dict(
+                        arrowstyle="-|>,head_length=0.45,head_width=0.25",
+                        color="#94A3B8",
+                        lw=1.4,
+                        shrinkA=10,
+                        shrinkB=10,
+                    ),
+                    zorder=1,
+                )
+                label = f"{w}"
+            else:
+                ax.plot([x1, x2], [y1, y2], color="#CBD5E1", lw=1.4, zorder=1)
+                a, b = pair
+                # Bobot asimetris ditampilkan "a->b / b->a" (urutan ID simpul)
+                label = f"{w}" if weights[(a, b)] == weights[(b, a)] else f"{weights[(a, b)]}/{weights[(b, a)]}"
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             ax.text(
                 mx,
                 my,
-                f"{w}",
+                label,
                 fontsize=7.2,
                 color="#475569",
                 ha="center",
@@ -311,18 +445,31 @@ def generate_fig1_graph_route(
         "N10": (0.0, -0.36, "center"),
         "N11": (0.0, -0.36, "center"),
         "N12": (0.24, 0.05, "left"),
-        "N13": (0.0, -0.34, "center"),
+        "N13": (0.0, 0.36, "center"),
         "N14": (-0.22, -0.15, "right"),
         "N15": (0.0, -0.34, "center"),
     }
 
     served_nodes = {s["to"] for s in opt_steps}
+
+    scheduled_ids = {s["task"].id for s in opt_steps}
+    sched_by_node: Dict[str, List[str]] = {}
+    unsched_by_node: Dict[str, List[str]] = {}
+    for t in tasks:
+        target = sched_by_node if t.id in scheduled_ids else unsched_by_node
+        target.setdefault(t.node, []).append(t.id)
+    partial_nodes = sorted(set(sched_by_node) & set(unsched_by_node))
+    unserved_nodes = sorted(set(unsched_by_node) - set(sched_by_node))
+    colocated_label = "Simpul Co-Located (Terlayani: {}; Terlewat: {})".format(
+        ", ".join(i for n in partial_nodes for i in sched_by_node[n]),
+        ", ".join(i for n in partial_nodes for i in unsched_by_node[n]),
+    )
     for nid, (x, y) in coords.items():
         if nid == "N01":
             fc, ec, marker, sz = "#DC2626", "#7F1D1D", "s", 240
         elif nid in {"N12", "N13", "N14", "N15"}:
             fc, ec, marker, sz = "#F8FAFC", "#475569", "^", 170
-        elif nid == "N05":
+        elif nid in partial_nodes:
             fc, ec, marker, sz = "#F59E0B", "#92400E", "o", 220
         elif nid in served_nodes:
             fc, ec, marker, sz = "#2563EB", "#1E3A8A", "o", 210
@@ -356,29 +503,48 @@ def generate_fig1_graph_route(
             ha=ha,
             va="center",
             color="#1E293B",
-            fontweight="medium",
             zorder=6,
         )
 
-    ax.annotate(
-        "N05 (BSD): T03 tidak layak setelah T02 (selesai mnt {x} > deadline); T09 terlayani di #5",
-        xy=coords["N05"],
-        xytext=(0.25, 2.55),
-        fontsize=7.6,
-        color="#78350F",
-        bbox=dict(boxstyle="round,pad=0.35", fc="#FEF3C7", ec="#F59E0B", lw=1),
-        arrowprops=dict(arrowstyle="->", color="#B45309", lw=1.2),
-        zorder=7,
-    )
+    missed_em = [
+        i for i in trace["unscheduled_info"].values() if i["task"].priority == 3
+    ]
+    if missed_em:
+        info = missed_em[0]
+        mt = info["task"]
+        served_here = [
+            f"{s['task'].id} terlayani di #{k + 1}"
+            for k, s in enumerate(opt_steps)
+            if s["to"] == mt.node
+        ]
+        note_lines = [f"{mt.node}: {mt.id} Darurat (deadline {mt.deadline} mnt)"]
+        note_lines += textwrap.wrap("Tidak terlayani: " + describe_cause(info), width=46)
+        if served_here:
+            note_lines.append("; ".join(served_here) + " (co-located)")
+        if len(missed_em) > 1:
+            note_lines.append(f"(+{len(missed_em) - 1} tiket darurat lain tidak terlayani)")
+        ax.annotate(
+            "\n".join(note_lines),
+            xy=coords[mt.node],
+            xytext=(0.25, 1.95),
+            fontsize=7.6,
+            color="#78350F",
+            bbox=dict(boxstyle="round,pad=0.35", fc="#FEF3C7", ec="#F59E0B", lw=1),
+            arrowprops=dict(arrowstyle="->", color="#B45309", lw=1.2),
+            zorder=7,
+        )
 
     legend_handles = [
         mpatches.Patch(color="#DC2626", label="Depot Utama (N01)"),
         mpatches.Patch(color="#2563EB", label="Simpul Pelanggan Terlayani"),
-        mpatches.Patch(
-            color="#F59E0B", label="Simpul Co-Located (T09 Terlayani, T03 Terlewat)"
+        *(
+            [mpatches.Patch(color="#F59E0B", label=colocated_label)]
+            if partial_nodes
+            else []
         ),
         mpatches.Patch(
-            color="#E2E8F0", label="Simpul Pelanggan Tidak Terjadwal (N02, N06, N08)"
+            color="#E2E8F0",
+            label=f"Simpul Pelanggan Tidak Terjadwal ({', '.join(unserved_nodes)})",
         ),
         plt.Line2D(
             [0],
@@ -391,7 +557,11 @@ def generate_fig1_graph_route(
             markersize=8,
         ),
         plt.Line2D(
-            [0], [0], color="#2563EB", lw=2, label="Lintasan Rute Optimal (#1–#7)"
+            [0],
+            [0],
+            color="#2563EB",
+            lw=2,
+            label=f"Lintasan Rute Greedy (#1–#{len(opt_steps)})",
         ),
         plt.Line2D(
             [0],
@@ -399,9 +569,19 @@ def generate_fig1_graph_route(
             color="#0D9488",
             lw=2,
             linestyle="--",
-            label="Perjalanan Pulang ke Depot (#8)",
+            label=f"Perjalanan Pulang ke Depot (#{len(opt_steps) + 1})",
         ),
     ]
+    if one_way:
+        legend_handles.append(
+            plt.Line2D(
+                [0],
+                [0],
+                color="#94A3B8",
+                lw=1.6,
+                label="Jalan satu arah (" + ", ".join(f"{a}→{b}" for a, b in one_way) + ")",
+            )
+        )
     ax.legend(
         handles=legend_handles,
         loc="lower left",
@@ -411,7 +591,7 @@ def generate_fig1_graph_route(
         framealpha=0.96,
     )
     ax.set_title(
-        "Topologi Graf Jalan Tangerang Selatan (15 Simpul, 55 Sisi) dan Rute Optimal ServisGo",
+        f"Graf Jalan Tangerang Selatan ({len(adj_list)} Simpul, {n_pairs} Ruas / {n_directed} Sisi Berarah) dan Rute Greedy ServisGo",
         pad=12,
     )
     ax.set_xlim(0.0, 10.2)
@@ -550,16 +730,31 @@ def generate_fig2_gantt_timeline(
         va="top",
     )
 
-    ax.axvline(150, color="#DC2626", linestyle=":", linewidth=1.4)
-    ax.annotate(
-        "Tenggat T03 (150 mnt)\nT02 selesai mnt ke-71; transit ke N05\n+ servis 60m = mnt ke-166 (Terlewat)",
-        xy=(150, 2.02),
-        xytext=(164, 2.18),
-        fontsize=7.6,
-        color="#991B1B",
-        bbox=dict(boxstyle="round,pad=0.3", fc="#FEF2F2", ec="#FCA5A5"),
-        arrowprops=dict(arrowstyle="->", color="#DC2626", lw=1.1),
-    )
+    missed_em = [
+        i for i in trace["unscheduled_info"].values() if i["task"].priority == 3
+    ]
+    for info in missed_em:
+        ax.axvline(info["task"].deadline, color="#DC2626", linestyle=":", linewidth=1.4)
+    if missed_em:
+        info = missed_em[0]
+        mt = info["task"]
+        if info["reason"] == "deadline" and info["after_task"]:
+            note = (
+                f"Tenggat {mt.id} ({mt.deadline} mnt)\n"
+                f"{info['after_task']} selesai mnt ke-{info['after_finish']}; transit ke {mt.node}\n"
+                f"+ servis {mt.duration}m = mnt ke-{info['time']} (Terlewat)"
+            )
+        else:
+            note = f"Tenggat {mt.id} ({mt.deadline} mnt)\n{describe_cause(info)}"
+        ax.annotate(
+            note,
+            xy=(mt.deadline, 2.02),
+            xytext=(mt.deadline + 14, 2.18),
+            fontsize=7.6,
+            color="#991B1B",
+            bbox=dict(boxstyle="round,pad=0.3", fc="#FEF2F2", ec="#FCA5A5"),
+            arrowprops=dict(arrowstyle="->", color="#DC2626", lw=1.1),
+        )
 
     ax.set_yticks([y_fcfs, y_opt])
     ax.set_yticklabels(
@@ -597,81 +792,90 @@ def generate_fig2_gantt_timeline(
 
 
 def generate_fig3_opt_vs_fcfs(
-    opt_res: Dict[str, Any], fcfs_res: Dict[str, Any], total_tasks: int, w_max: int
+    opt_res: Dict[str, Any],
+    fcfs_res: Dict[str, Any],
+    total_tasks: int,
+    w_max: int,
+    exact_res: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Gambar 3: Perbandingan Kinerja Operasional & Proporsi Utilisasi Shift."""
-    fig, (ax1, ax2) = plt.subplots(
-        1, 2, figsize=(10.5, 4.4), dpi=300, gridspec_kw={"width_ratios": [1.25, 1.05]}
+    fig, (ax_cnt, ax_trv, ax2) = plt.subplots(
+        1,
+        3,
+        figsize=(13.2, 4.6),
+        dpi=300,
+        gridspec_kw={"width_ratios": [1.0, 0.62, 1.0]},
     )
 
-    opt_emerg = sum(1 for t in opt_res["scheduled"] if t.priority == 3)
-    fcfs_emerg = sum(1 for t in fcfs_res["scheduled"] if t.priority == 3)
+    total_emergency = sum(
+        1 for t in opt_res["scheduled"] + opt_res["unscheduled"] if t.priority == 3
+    )
 
-    metrics = [
-        f"Tugas Terlayani\n(dari {total_tasks} Tiket)",
-        "SLA Darurat\n(dari 3 Tiket)",
-        "Waktu Tempuh\n(Menit)",
+    # (nama legenda, hasil, warna); acuan eksak hanya bila tersedia
+    series = [
+        ("ServisGo Optimizer", opt_res, "#2563EB"),
+        ("Baseline FCFS", fcfs_res, "#94A3B8"),
     ]
-    opt_vals = [len(opt_res["scheduled"]), opt_emerg, opt_res["total_travel_time"]]
-    fcfs_vals = [len(fcfs_res["scheduled"]), fcfs_emerg, fcfs_res["total_travel_time"]]
+    if exact_res is not None:
+        series.append(("Referensi Eksak (DP)", exact_res, "#1E293B"))
 
-    x = np.arange(len(metrics))
-    width = 0.34
-    rects1 = ax1.bar(
-        x - width / 2,
-        opt_vals,
-        width,
-        label="ServisGo Optimizer",
-        color="#2563EB",
-        edgecolor="white",
+    def n_emergency(res: Dict[str, Any]) -> int:
+        return sum(1 for t in res["scheduled"] if t.priority == 3)
+
+    def grouped_bars(ax, labels, values_per_series, ylabel, title, legend=False):
+        """Bar berkelompok per seri dengan skala sumbu-y sendiri."""
+        gx = np.arange(len(labels))
+        k = len(series)
+        gw = 0.8 / k
+        top = max(max(v) for v in values_per_series)
+        for idx, ((name, _, color), vals) in enumerate(zip(series, values_per_series)):
+            xs = gx + (idx - (k - 1) / 2) * gw
+            rects = ax.bar(xs, vals, gw, label=name, color=color, edgecolor="white")
+            for rect in rects:
+                h = rect.get_height()
+                ax.text(
+                    rect.get_x() + rect.get_width() / 2,
+                    h + top * 0.015,
+                    f"{h}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=9,
+                    fontweight="bold" if idx == 0 else "normal",
+                    color="#1E3A8A" if idx == 0 else "#475569",
+                )
+        ax.set_xticks(gx)
+        ax.set_xticklabels(labels)
+        ax.set_ylabel(ylabel)
+        ax.set_ylim(0, top * 1.22)
+        ax.set_title(title, pad=10)
+        ax.grid(axis="y", linestyle="--", alpha=0.4)
+        if legend:
+            ax.legend(loc="upper right", fontsize=8.2)
+
+    grouped_bars(
+        ax_cnt,
+        [f"Tugas Terlayani\n(dari {total_tasks} Tiket)", f"SLA Darurat\n(dari {total_emergency} Tiket)"],
+        [[len(res["scheduled"]), n_emergency(res)] for _, res, _ in series],
+        "Jumlah Tiket",
+        "(a) Tugas Terlayani & SLA Darurat",
+        legend=True,
     )
-    rects2 = ax1.bar(
-        x + width / 2,
-        fcfs_vals,
-        width,
-        label="Baseline FCFS",
-        color="#94A3B8",
-        edgecolor="white",
+    grouped_bars(
+        ax_trv,
+        ["Waktu Tempuh\n(termasuk pulang)"],
+        [[res["total_travel_time"]] for _, res, _ in series],
+        "Menit",
+        "(b) Waktu Tempuh",
     )
-
-    for rect in rects1:
-        h = rect.get_height()
-        ax1.text(
-            rect.get_x() + rect.get_width() / 2,
-            h + 3,
-            f"{h}",
-            ha="center",
-            va="bottom",
-            fontsize=9,
-            fontweight="bold",
-            color="#1E3A8A",
-        )
-    for rect in rects2:
-        h = rect.get_height()
-        ax1.text(
-            rect.get_x() + rect.get_width() / 2,
-            h + 3,
-            f"{h}",
-            ha="center",
-            va="bottom",
-            fontsize=9,
-            color="#475569",
-        )
-
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(metrics)
-    ax1.set_ylabel("Jumlah Tiket / Menit")
-    ax1.set_ylim(0, max(max(opt_vals), max(fcfs_vals)) * 1.2)
-    ax1.set_title("(a) Komparasi Output Dataset Tangsel", pad=10)
-    ax1.legend(loc="upper left", fontsize=8.5)
-    ax1.grid(axis="y", linestyle="--", alpha=0.4)
 
     categories = ["ServisGo\nOptimizer", "Baseline\nFCFS"]
-    service_t = np.array(
-        [opt_res["total_service_time"], fcfs_res["total_service_time"]]
-    )
-    travel_t = np.array([opt_res["total_travel_time"], fcfs_res["total_travel_time"]])
+    if exact_res is not None:
+        categories.append("Referensi\nEksak (DP)")
+    util_results = [res for _, res, _ in series]
+    service_t = np.array([r["total_service_time"] for r in util_results])
+    travel_t = np.array([r["total_travel_time"] for r in util_results])
     idle_t = w_max - (service_t + travel_t)
+    assert (idle_t >= 0).all(), "Waktu operasional melebihi W_max: periksa definisi total_travel_time."
 
     bx = np.arange(len(categories))
     bw = 0.44
@@ -720,11 +924,10 @@ def generate_fig3_opt_vs_fcfs(
                 fontsize=7.8,
             )
         else:
-            util_pct = (service_t[i] + travel_t[i]) / (w_max / 100)
             ax2.text(
                 bx[i],
                 w_max + 8,
-                f"Buffer: {idle_t[i]} mnt ({util_pct:.1f}%)",
+                f"Buffer: {idle_t[i]} mnt ({idle_t[i] / (w_max / 100):.1f}%)",
                 ha="center",
                 va="bottom",
                 color="#1E293B",
@@ -734,14 +937,29 @@ def generate_fig3_opt_vs_fcfs(
 
     ax2.set_xticks(bx)
     ax2.set_xticklabels(categories)
-    ax2.set_xlim(-0.55, 1.55)
+    ax2.set_xlim(-0.55, len(categories) - 0.45)
     ax2.set_ylabel("Alokasi Kapasitas Shift (Menit)")
     ax2.set_ylim(0, w_max + 55)
-    ax2.set_title(f"(b) Proporsi Utilisasi Shift (W_max = {w_max} mnt)", pad=10)
-    ax2.legend(loc="lower right", fontsize=7.8, framealpha=0.95)
+    ax2.set_title(f"(c) Proporsi Utilisasi Shift (W_max = {w_max} mnt)", pad=10)
+    ax2.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.17),
+        ncol=3,
+        fontsize=7.8,
+        framealpha=0.95,
+    )
     ax2.grid(axis="y", linestyle="--", alpha=0.4)
 
-    plt.tight_layout()
+    if exact_res is not None:
+        fig.text(
+            0.012,
+            0.012,
+            "Referensi Eksak = optimum mutlak (DP bitmask) pada dataset yang sama; "
+            "Greedy tidak dijamin optimal.",
+            fontsize=7.8,
+            color="#475569",
+        )
+    plt.tight_layout(rect=[0, 0.045, 1, 1])
     plt.savefig(IMAGES_DIR / "fig3_opt_vs_fcfs_metrics.png", dpi=300)
     plt.close()
 
@@ -752,9 +970,14 @@ def generate_fig4_scalability(bench_records: List[Dict[str, Any]]) -> None:
 
     scen_labels = [r["short_label"] for r in bench_records]
     opt_cpu = [r["opt_ms"] for r in bench_records]
+    opt_lo = [r["opt_ms_min"] for r in bench_records]
+    opt_hi = [r["opt_ms_max"] for r in bench_records]
+    dec_cpu = [r["decision_ms"] for r in bench_records]
     bf_ms_0 = bench_records[0]["bf_ms"]
+    reps = bench_records[0]["repeats"]
 
     sx = np.arange(len(scen_labels))
+    ax1.fill_between(sx, opt_lo, opt_hi, color="#2563EB", alpha=0.18, linewidth=0)
     ax1.plot(
         sx,
         opt_cpu,
@@ -762,9 +985,18 @@ def generate_fig4_scalability(bench_records: List[Dict[str, Any]]) -> None:
         linewidth=2.3,
         markersize=7,
         color="#2563EB",
-        label="ServisGo Pipeline (Polinomial)",
+        label=f"Total ServisGo (Dijkstra + Greedy), median {reps} run",
     )
-
+    ax1.plot(
+        sx,
+        dec_cpu,
+        marker="s",
+        linewidth=1.8,
+        markersize=5,
+        linestyle="--",
+        color="#0D9488",
+        label="Hanya Merge Sort + Greedy (matriks sudah ada)",
+    )
     if bf_ms_0 is not None:
         ax1.scatter(
             [0],
@@ -773,94 +1005,73 @@ def generate_fig4_scalability(bench_records: List[Dict[str, Any]]) -> None:
             s=65,
             color="#DC2626",
             zorder=5,
-            label="Brute Force O(N!) [N > 10 Dilewati]",
+            label="Brute Force N=4 (matriks sudah ada)",
         )
-        if bf_ms_0 >= opt_cpu[0]:
-            ax1.text(
-                0,
-                opt_cpu[0] * 0.58,
-                f"Opt: {opt_cpu[0]:.2f} ms",
-                ha="center",
-                va="top",
-                fontsize=7.8,
-                fontweight="bold",
-                color="#1E3A8A",
-            )
-            ax1.text(
-                0,
-                bf_ms_0 * 1.42,
-                f"BF: {bf_ms_0:.2f} ms",
-                ha="center",
-                va="bottom",
-                fontsize=7.6,
-                fontweight="bold",
-                color="#DC2626",
-            )
-        else:
-            ax1.text(
-                0,
-                opt_cpu[0] * 1.45,
-                f"Opt: {opt_cpu[0]:.2f} ms",
-                ha="center",
-                va="bottom",
-                fontsize=7.8,
-                fontweight="bold",
-                color="#1E3A8A",
-            )
-            ax1.text(
-                0,
-                bf_ms_0 * 0.58,
-                f"BF: {bf_ms_0:.2f} ms",
-                ha="center",
-                va="top",
-                fontsize=7.6,
-                fontweight="bold",
-                color="#DC2626",
-            )
-
+        ax1.annotate(
+            f"BF {bf_ms_0:.3f}",
+            (0, bf_ms_0),
+            xytext=(10, 4),
+            textcoords="offset points",
+            fontsize=7.6,
+            fontweight="bold",
+            color="#DC2626",
+        )
     ax1.axhline(
         1000,
         color="#64748B",
         linestyle="--",
         linewidth=1.1,
-        label="Batas Respons Real-Time (1.000 ms)",
+        label="Acuan 1.000 ms (konvensi, bukan hasil ukur)",
     )
-
-    for i in range(1, len(opt_cpu)):
-        offset_y = 1.42 if opt_cpu[i] < 450 else 0.58
-        ax1.text(
-            sx[i],
-            opt_cpu[i] * offset_y,
-            f"{opt_cpu[i]:.2f} ms",
-            ha="center",
-            va="center",
-            fontsize=8,
+    for i in range(len(opt_cpu)):
+        ax1.annotate(
+            f"{opt_cpu[i]:.2f}",
+            (sx[i], opt_cpu[i]),
+            xytext=(10, -10) if i == 0 else (0, 9),
+            textcoords="offset points",
+            ha="left" if i == 0 else "center",
+            fontsize=7.8,
             fontweight="bold",
             color="#1E3A8A",
+        )
+        ax1.annotate(
+            f"{dec_cpu[i]:.3f}",
+            (sx[i], dec_cpu[i]),
+            xytext=(0, -15),
+            textcoords="offset points",
+            ha="center",
+            fontsize=7.2,
+            color="#0F766E",
         )
 
     ax1.set_yscale("log")
     ax1.set_xticks(sx)
     ax1.set_xticklabels(scen_labels)
     ax1.set_ylabel("Waktu Eksekusi CPU (ms, Skala Logaritmik)")
-    y_min = min(opt_cpu[0], bf_ms_0 or opt_cpu[0]) * 0.30
-    y_max = max(max(opt_cpu) * 3.2, 2600)
-    ax1.set_ylim(y_min, y_max)
-    ax1.set_title("(a) Skalabilitas Komputasi CPU (Seed = 42)", pad=10)
-    ax1.legend(loc="upper left", fontsize=7.8)
+    ax1.set_xlabel("Skenario (N tugas dan V simpul bertambah bersamaan)")
+    lows = dec_cpu + ([bf_ms_0] if bf_ms_0 is not None else [])
+    ax1.set_ylim(min(lows) * 0.12, max(max(opt_hi) * 8, 3000))
+    ax1.set_title(f"(a) Waktu CPU per Skenario (median {reps} run, seed = 42)", pad=10)
+    ax1.legend(loc="upper left", fontsize=7.0)
     ax1.grid(True, which="major", linestyle="--", alpha=0.4)
 
-    opt_trv = [r["opt_travel"] for r in bench_records]
-    fcfs_trv = [r["fcfs_travel"] for r in bench_records]
+    opt_trv = [r["opt_travel_per_task"] or 0 for r in bench_records]
+    fcfs_trv = [r["fcfs_travel_per_task"] or 0 for r in bench_records]
     sla_pct = [r["sla_pct"] for r in bench_records]
 
     w2 = 0.33
-    ax2.bar(sx - w2 / 2, opt_trv, w2, label="Travel ServisGo (mnt)", color="#2563EB")
-    ax2.bar(sx + w2 / 2, fcfs_trv, w2, label="Travel FCFS (mnt)", color="#CBD5E1")
+    ax2.bar(sx - w2 / 2, opt_trv, w2, label="Tempuh/tugas ServisGo (mnt)", color="#2563EB")
+    ax2.bar(sx + w2 / 2, fcfs_trv, w2, label="Tempuh/tugas FCFS (mnt)", color="#CBD5E1")
     ax2.set_xticks(sx)
-    ax2.set_xticklabels(scen_labels)
-    ax2.set_ylabel("Total Waktu Tempuh (Menit)", color="#1E3A8A")
-    ax2.set_ylim(0, max(max(opt_trv), max(fcfs_trv)) * 1.2)
+    ax2.set_xticklabels(
+        [
+            f"{lab}\n{r['opt_n']} vs {r['fcfs_n']}"
+            for lab, r in zip(scen_labels, bench_records)
+        ]
+    )
+    ax2.set_xlabel("Baris ke-3: tugas terlayani (ServisGo vs FCFS)")
+    ax2.set_ylabel("Waktu Tempuh per Tugas Terlayani (Menit)", color="#1E3A8A")
+    ax2.set_ylim(0, max(max(opt_trv), max(fcfs_trv)) * 1.45)
     ax2.grid(axis="y", linestyle="--", alpha=0.4)
 
     ax2_twin = ax2.twinx()
@@ -888,6 +1099,22 @@ def generate_fig4_scalability(bench_records: List[Dict[str, Any]]) -> None:
                 boxstyle="round,pad=0.14", fc="white", ec="#FCA5A5", lw=0.7, alpha=0.95
             ),
         )
+    exact_pts = [
+        (i, r["exact"]["emergency"] / r["total_emergency"] * 100.0)
+        for i, r in enumerate(bench_records)
+        if r.get("exact") and r["total_emergency"] > 0
+    ]
+    if exact_pts:
+        ax2_twin.scatter(
+            [sx[i] for i, _ in exact_pts],
+            [v for _, v in exact_pts],
+            marker="x",
+            s=70,
+            linewidths=2,
+            color="#111827",
+            zorder=6,
+            label="SLA maksimum (eksak, hanya N ≤ 12)",
+        )
     ax2_twin.set_ylabel("Pemenuhan SLA Darurat (%)", color="#DC2626")
     ax2_twin.set_ylim(0, 122)
 
@@ -896,7 +1123,7 @@ def generate_fig4_scalability(bench_records: List[Dict[str, Any]]) -> None:
     ax2.legend(
         lines1 + lines2, labels1 + labels2, loc="upper right", fontsize=7.4, framealpha=0.95
     )
-    ax2.set_title("(b) Waktu Tempuh vs. SLA Darurat pada Kepadatan Tinggi", pad=10)
+    ax2.set_title("(b) Tempuh per Tugas dan SLA Darurat", pad=10)
 
     plt.tight_layout()
     plt.savefig(IMAGES_DIR / "fig4_scalability_benchmark.png", dpi=300)
@@ -925,6 +1152,10 @@ def main() -> None:
         dist_matrix,
         shift_cfg.depot,
         shift_cfg.w_max,
+    )
+
+    exact_res = exact_schedule_and_route(
+        daily_tasks, dist_matrix, shift_cfg.depot, shift_cfg.w_max
     )
 
     # 2. Jalankan seluruh rangkaian benchmark pada hardware aktif (Seed = 42)
@@ -973,36 +1204,27 @@ def main() -> None:
 
     bench_records: List[Dict[str, Any]] = []
     for full_label, short_label, g, d, t_list, w_max, run_bf in raw_scenarios:
-        res = evaluate_scenario(full_label, g, d, t_list, w_max, run_brute_force=run_bf)
-        opt_ms = float(res["opt_time"].replace(" ms", ""))
-        bf_ms = (
-            float(res["bf_time"].replace(" ms", ""))
-            if "ms" in res["bf_time"]
-            else None
+        res = evaluate_scenario(
+            full_label,
+            g,
+            d,
+            t_list,
+            w_max,
+            run_brute_force=run_bf,
+            repeats=BENCH_REPEATS,
+            run_exact=len(t_list) <= EXACT_MAX_TASKS_FOR_BENCH,
         )
-        sla_pct = int(res["emergency_sla"].split("(")[1].replace("%)", ""))
+        # Kunci string lama tetap ada di `res`; kunci numerik dipakai langsung (tanpa parsing teks)
         bench_records.append(
-            {
-                "scenario": full_label,
-                "short_label": short_label,
-                "bf_time": res["bf_time"],
-                "bf_ms": bf_ms,
-                "opt_time": res["opt_time"],
-                "opt_ms": opt_ms,
-                "opt_scheduled": res["opt_scheduled"],
-                "fcfs_scheduled": res["fcfs_scheduled"],
-                "opt_travel": res["opt_travel"],
-                "fcfs_travel": res["fcfs_travel"],
-                "travel_saving_pct": res["travel_saving_pct"],
-                "emergency_sla": res["emergency_sla"],
-                "sla_pct": sla_pct,
-            }
+            {**res, "short_label": short_label, "sla_pct": round(res["sla_pct"])}
         )
 
     # 3. Ekspor keempat grafik ke folder images/
     generate_fig1_graph_route(road_graph.adjacency_list, daily_tasks, trace)
     generate_fig2_gantt_timeline(trace, len(daily_tasks), shift_cfg.w_max)
-    generate_fig3_opt_vs_fcfs(opt_res, fcfs_res, len(daily_tasks), shift_cfg.w_max)
+    generate_fig3_opt_vs_fcfs(
+        opt_res, fcfs_res, len(daily_tasks), shift_cfg.w_max, exact_res
+    )
     generate_fig4_scalability(bench_records)
 
     # 4. Simpan snapshot JSON & cetak rekap konsisten untuk tabel jurnal
@@ -1011,6 +1233,7 @@ def main() -> None:
             "platform": platform.platform(),
             "machine": platform.machine(),
             "processor": platform.processor(),
+            "cpu_model": cpu_model(),
             "python_version": platform.python_version(),
         },
         "tangsel_cli_run": {
@@ -1022,6 +1245,15 @@ def main() -> None:
             "operational_time_min": opt_res["total_operational_time"],
             "cpu_elapsed_ms": opt_res["elapsed_ms"],
         },
+        "tangsel_exact_reference": {
+            "scheduled_ids": [t.id for t in exact_res["scheduled"]],
+            "route": exact_res["route"],
+            "emergency_done": exact_res["emergency_done"],
+            "travel_time_min": exact_res["total_travel_time"],
+            "service_time_min": exact_res["total_service_time"],
+            "operational_time_min": exact_res["total_operational_time"],
+        },
+        "benchmark_repeats": BENCH_REPEATS,
         "scalability_benchmark_seed42": bench_records,
     }
     snapshot_path = RESULTS_DIR / "m1_benchmark_snapshot.json"
@@ -1032,6 +1264,12 @@ def main() -> None:
     print(f"HARDWARE : {snapshot['hardware_env']['platform']} ({snapshot['hardware_env']['machine']})")
     print(f"PYTHON   : {snapshot['hardware_env']['python_version']}")
     print(f"TANGSEL  : {opt_res['elapsed_ms']:.4f} ms | Route: {' -> '.join(opt_res['route'])}")
+    print(
+        f"EXACT    : {len(exact_res['scheduled'])} tugas, {exact_res['emergency_done']} darurat, "
+        f"{exact_res['total_travel_time']} mnt tempuh | Greedy: {len(opt_res['scheduled'])} tugas, "
+        f"{sum(1 for t in opt_res['scheduled'] if t.priority == 3)} darurat, "
+        f"{opt_res['total_travel_time']} mnt tempuh"
+    )
     print("-" * 84)
     for r in bench_records:
         print(

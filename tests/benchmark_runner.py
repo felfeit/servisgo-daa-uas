@@ -14,6 +14,7 @@ Mengukur metrik:
 
 import itertools
 import random
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -25,8 +26,11 @@ if str(ROOT_DIR) not in sys.path:
 
 from src.algorithms.dijkstra import AdjacencyList, build_distance_matrix
 from src.algorithms.first_come_first_served import fcfs_schedule_and_route
+from src.algorithms.greedy_routing import greedy_schedule_and_route
+from src.algorithms.merge_sort import merge_sort_tasks
 from src.models import Task, load_graph_from_json, load_tasks_from_json
 from src.optimizer import solve_servisgo_routing
+from tests.exact_reference import MAX_EXACT_TASKS, exact_schedule_and_route
 
 
 def brute_force_schedule_and_route(
@@ -152,6 +156,24 @@ def generate_synthetic_scenario(
     return adj, depot, tasks
 
 
+def _timed_runs(fn: Any, repeats: int) -> Tuple[Any, List[float]]:
+    """Menjalankan `fn` sebanyak `repeats` kali (+1 pemanasan bila repeats > 1).
+
+    Mengembalikan (hasil run pertama, daftar waktu per run dalam ms tanpa pemanasan).
+    """
+    runs: List[float] = []
+    first: Any = None
+    for i in range(repeats + (1 if repeats > 1 else 0)):
+        t0 = time.perf_counter()
+        out = fn()
+        elapsed = (time.perf_counter() - t0) * 1000.0
+        if i == 0:
+            first = out
+        if repeats == 1 or i > 0:
+            runs.append(elapsed)
+    return first, runs
+
+
 def evaluate_scenario(
     label: str,
     graph: AdjacencyList,
@@ -159,13 +181,40 @@ def evaluate_scenario(
     tasks: List[Task],
     w_max: int,
     run_brute_force: bool = False,
+    repeats: int = 1,
+    run_exact: bool = False,
 ) -> Dict[str, Any]:
-    """Menjalankan benchmark satu skenario dan menghitung seluruh metrik komparasi."""
+    """Menjalankan benchmark satu skenario dan menghitung seluruh metrik komparasi.
+
+    Kunci string lama (`opt_time`, `bf_time`, `emergency_sla`, ...) dipertahankan agar
+    keluaran `main()` tidak berubah. Kunci numerik ditambahkan untuk konsumen lain:
+    - opt_ms / opt_ms_min / opt_ms_max : waktu `solve_servisgo_routing` (median, min,
+      maks dari `repeats` run; repeats=1 berarti satu kali jalan seperti sebelumnya).
+    - matrix_ms  : waktu pembangunan matriks jarak (Dijkstra dari tiap simpul aktif).
+    - decision_ms: waktu Merge Sort + Greedy saja (matriks sudah tersedia). Ini yang
+      sebanding dengan `bf_ms`, karena brute force juga memakai matriks yang sudah jadi.
+    - exact      : optimum eksak (DP) bila `run_exact` dan N <= MAX_EXACT_TASKS.
+    """
     active_nodes = [depot] + [t.node for t in tasks]
     dist_matrix = build_distance_matrix(graph, active_nodes)
 
-    # 1. ServisGo Optimizer
-    opt_res = solve_servisgo_routing(tasks, graph, depot, w_max)
+    # 1. ServisGo Optimizer (end-to-end: Dijkstra + Merge Sort + Greedy)
+    opt_res: Dict[str, Any] = {}
+    opt_runs: List[float] = []
+    for i in range(repeats + (1 if repeats > 1 else 0)):
+        run_res = solve_servisgo_routing(tasks, graph, depot, w_max)
+        if i == 0:
+            opt_res = run_res
+        if repeats == 1 or i > 0:
+            opt_runs.append(run_res["elapsed_ms"])
+    opt_ms = statistics.median(opt_runs)
+
+    # Rincian waktu: matriks jarak vs keputusan (Merge Sort + Greedy)
+    _, matrix_runs = _timed_runs(lambda: build_distance_matrix(graph, active_nodes), repeats)
+    _, decision_runs = _timed_runs(
+        lambda: greedy_schedule_and_route(merge_sort_tasks(tasks), dist_matrix, depot, w_max),
+        repeats,
+    )
 
     # 2. FCFS Baseline
     t0_fcfs = time.perf_counter()
@@ -174,9 +223,26 @@ def evaluate_scenario(
 
     # 3. Brute Force (opsional untuk N kecil)
     bf_time_str = "Skipped (N > 10)"
+    bf_ms: Optional[float] = None
+    bf_status = "skipped"
     if run_brute_force:
         bf_res = brute_force_schedule_and_route(tasks, dist_matrix, depot, w_max, timeout_sec=2.0)
         bf_time_str = f"{bf_res['elapsed_ms']:.2f} ms" if bf_res else "Timeout (> 2.0s)"
+        bf_ms = bf_res["elapsed_ms"] if bf_res else None
+        bf_status = "ok" if bf_res else "timeout"
+
+    # 4. Optimum eksak (opsional, N kecil)
+    exact_info: Optional[Dict[str, Any]] = None
+    if run_exact and len(tasks) <= MAX_EXACT_TASKS:
+        ex = exact_schedule_and_route(tasks, dist_matrix, depot, w_max)
+        exact_info = {
+            "emergency": ex["emergency_done"],
+            "scheduled": len(ex["scheduled"]),
+            "travel": ex["total_travel_time"],
+            "service": ex["total_service_time"],
+            "scheduled_ids": [t.id for t in ex["scheduled"]],
+            "elapsed_ms": ex["elapsed_ms"],
+        }
 
     # Hitung SLA Darurat & Efisiensi Waktu Tempuh
     total_emergency = sum(1 for t in tasks if t.priority == 3)
@@ -190,17 +256,40 @@ def evaluate_scenario(
     else:
         travel_diff_pct = 0.0
 
+    opt_n = len(opt_res["scheduled"])
+    fcfs_n = len(fcfs_res["scheduled"])
+
     return {
         "scenario": label,
         "bf_time": bf_time_str,
-        "opt_time": f"{opt_res['elapsed_ms']:.2f} ms",
+        "opt_time": f"{opt_ms:.2f} ms",
         "fcfs_time": f"{fcfs_ms:.2f} ms",
-        "opt_scheduled": f"{len(opt_res['scheduled'])}/{len(tasks)}",
-        "fcfs_scheduled": f"{len(fcfs_res['scheduled'])}/{len(tasks)}",
+        "opt_scheduled": f"{opt_n}/{len(tasks)}",
+        "fcfs_scheduled": f"{fcfs_n}/{len(tasks)}",
         "opt_travel": opt_travel,
         "fcfs_travel": fcfs_travel,
         "travel_saving_pct": round(travel_diff_pct, 1),
         "emergency_sla": f"{opt_emergency}/{total_emergency} ({sla_pct:.0f}%)",
+        # --- kunci numerik tambahan ---
+        "n_tasks": len(tasks),
+        "n_vertices": len(graph),
+        "repeats": repeats,
+        "opt_ms": round(opt_ms, 4),
+        "opt_ms_min": round(min(opt_runs), 4),
+        "opt_ms_max": round(max(opt_runs), 4),
+        "matrix_ms": round(statistics.median(matrix_runs), 4),
+        "decision_ms": round(statistics.median(decision_runs), 4),
+        "fcfs_ms": fcfs_ms,
+        "bf_ms": bf_ms,
+        "bf_status": bf_status,
+        "opt_n": opt_n,
+        "fcfs_n": fcfs_n,
+        "opt_emergency": opt_emergency,
+        "total_emergency": total_emergency,
+        "sla_pct": sla_pct,
+        "opt_travel_per_task": round(opt_travel / opt_n, 2) if opt_n else None,
+        "fcfs_travel_per_task": round(fcfs_travel / fcfs_n, 2) if fcfs_n else None,
+        "exact": exact_info,
     }
 
 
